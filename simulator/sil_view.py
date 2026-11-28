@@ -21,6 +21,8 @@ def watch(sim,advance,speed):
         version = "2.1" if w.vehicles else "2.0"
         if w.sensor_config is not None:
             version = "2.2 " + w.sensor_config["mode"]
+        if sim.supervisors:
+            version = "2.3.1"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         font = pg.font.Font(None,24)
@@ -73,7 +75,12 @@ def watch(sim,advance,speed):
                         target = None
                         if team in sim.manual: del sim.manual[team]
                         else: sim.manual[team] = MotorCommand(0,0)
+                    if event.key == pg.K_r and sim.controllers and sim.supervisors:
+                        sim.reset_fault(team)
+                        target = None
                     if event.key == pg.K_END and sim.controllers:
+                        if sim.supervisors:
+                            sim.trip(team)
                         sim.manual[team] = MotorCommand(0,0)
                         brake_latched = True
                         target = None
@@ -91,9 +98,15 @@ def watch(sim,advance,speed):
                     if f or t:
                         target = None
                     if target:
-                        cmd,arrived = navigate(w.observation(team).navigation_pose,target,w.cars[team].c)
-                        sim.manual[team] = WheelSpeed(*cmd)
-                        if arrived: target = None
+                        try:
+                            cmd,arrived = navigate(w.observation(team).navigation_pose,target,w.cars[team].c)
+                            sim.manual[team] = WheelSpeed(*cmd)
+                            if arrived: target = None
+                        except Exception as exc:
+                            if not sim.supervisors:
+                                raise
+                            sim.trip(team, "click_navigation:" + type(exc).__name__)
+                            target = None
                     else:
                         sim.manual[team] = manual_pwm(f,t,steering)
                 if not advance():
@@ -136,6 +149,9 @@ def watch(sim,advance,speed):
             for rect,name,_ in controls:
                 pg.draw.rect(screen,(57,82,96),rect,border_radius=4)
                 screen.blit(font.render(name,True,(223,232,235)),(rect.x+5,rect.y+6))
+            if sim.supervisors:
+                gate = sim.supervisors[team]
+                screen.blit(font.render(f"{gate.state}: {gate.reason}  [R] reset",True,(245,208,138)),(882,595))
             screen.blit(font.render(f"Steering {steering:.1%}   [ / ]",True,(223,232,235)),(882,616))
             pg.draw.rect(screen,(57,82,96),slider)
             pg.draw.circle(screen,(110,220,180),(slider.left+round(steering*(slider.width-1)),slider.centery),7)

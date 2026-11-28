@@ -1,0 +1,17 @@
+[assumed]
+reviewed_dynamics = true
+imu_hz = 104
+speed_integral_limit = 500.0
+
+[dynamics]
+version = "2.1"
+
+[sensors]
+mode = "Ideal"
+
+# All model defaults are expanded into saved profiles and replay headers.
+[sensors.lidar]
+lidar_model = "fast"
+
+[safety]
+command_timeout_s = 0.15

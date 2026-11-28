@@ -1,5 +1,11 @@
 # V2 控制器接口
 
+## V2.3.1
+
+`update(robot, dt)` 返回本拍的新命令，返回 None 表示没有更新。普通停车用 `robot.stop()`，需锁存的急停用 `robot.emergency_stop()`。显式复位由操作者执行。超出限速的目标在新版本触发 invalid_command。
+
+`navigation_time` 对应当前推算时刻，`last_valid_fix_time` 是最近有效雷达定位的采样时刻。检查 `localization_health`、`localization_age_s` 判断锚点是否可用。通过 `imu_health`、`encoder_health`、`lidar_health` 读取 state 与 age_s，通过 `imu_sample.saturated` 检查削顶。[有效期、字段取值和日志格式](V2.3.1手册.md)
+
 V2.1 继续使用本接口。加载 V2.1 方案时，轮速环输出的 PWM 经电机电流、轮轴扭矩和轮胎接触传至车体；零 PWM 按该车的 brake/coast 参数处理。评估日志增加轮系状态，控制器仍从模拟传感器读取观测。[V2.1 动力学说明](V2.1手册.md)
 
 每队提供一个 Python 文件，导出无参 `Controller` 类。相对路径从实验 TOML 所在目录解析。两队分别创建实例。可以复制 [motion_check.py](controllers/motion_check.py) 开始开发。

@@ -7,7 +7,6 @@ G = 9.80665
 GYRO_SENSITIVITY = {125: .004375, 250: .00875, 500: .0175, 1000: .035, 2000: .070}
 
 
-
 def imu_defaults():
     """Nominal parameters. Empirical values reproduced by imu_analysis/calibrate.py."""
     return dict(
@@ -32,6 +31,14 @@ class ImuSample:
     gyro_rad_s: tuple
     accel_m_s2: tuple
     yaw_rate: float
+    gyro_saturated: tuple = (False, False, False)
+    accel_saturated: tuple = (False, False, False)
+    gyro_limits_rad_s: tuple | None = None
+    accel_limits_m_s2: tuple | None = None
+
+    @property
+    def saturated(self):
+        return any(self.gyro_saturated) or any(self.accel_saturated)
 
 
 def _mount_rows(rpy):
@@ -44,10 +51,23 @@ def _mount_rows(rpy):
             (-sp, cp*sr, cp*cr))
 
 
-def _measurement(time, available_time, gyro_dps, accel_g, vertical):
+def _count_limits(step, full_scale):
+    return max(-32768, math.ceil(-full_scale/step)), min(32767, math.floor(full_scale/step))
+
+
+def _adc_status(counts, limits, si_per_count):
+    lo, hi = limits
+    return (tuple(n <= lo or n >= hi for n in counts),
+            (lo * si_per_count, hi * si_per_count))
+
+
+def _measurement(time, available_time, gyro_dps, accel_g, vertical, gyro_adc=None, accel_adc=None):
     gyro = tuple(map(math.radians, gyro_dps))
-    return ImuSample(time, available_time, gyro, tuple(value*G for value in accel_g),
-                     sum(value*z for value, z in zip(gyro, vertical)))
+    values = (time, available_time, gyro, tuple(value*G for value in accel_g),
+              sum(value*z for value, z in zip(gyro, vertical)))
+    if gyro_adc is None:
+        return ImuSample(*values)
+    return ImuSample(*values, gyro_adc[0], accel_adc[0], gyro_adc[1], accel_adc[1])
 
 
 def sample_from_raw(row, settings, available_time=None, mount_rpy_deg=None):
@@ -58,9 +78,19 @@ def sample_from_raw(row, settings, available_time=None, mount_rpy_deg=None):
         raise ValueError("available_time must be a finite sample-clock time >= acquisition")
     if mount_rpy_deg is None:
         mount_rpy_deg = imu_defaults()["mount_rpy_deg"]
-    gyro = tuple(int(row["g" + axis + "_raw"]) * settings["dps_per_count"] for axis in "xyz")
-    accel = tuple(int(row["a" + axis + "_raw"]) * settings["g_per_count"] for axis in "xyz")
-    return _measurement(now, ready, gyro, accel, _mount_rows(mount_rpy_deg)[2])
+    gs, acs = settings["dps_per_count"], settings["g_per_count"]
+    gyro = tuple(int(row["g" + axis + "_raw"]) for axis in "xyz")
+    accel = tuple(int(row["a" + axis + "_raw"]) for axis in "xyz")
+    if any(n < -32768 or n > 32767 for n in gyro + accel):
+        raise ValueError("IMU register outside signed 16-bit range")
+    # A recording's settings.json names the ranges gyro_dps and accel_g.
+    # Without range metadata only the signed register limits are observable.
+    gr = settings.get("gyro_dps", settings.get("gyro_range_dps", 32768*gs))
+    ar = settings.get("accel_g", settings.get("accel_range_g", 32768*acs))
+    return _measurement(now, ready, [n*gs for n in gyro], [n*acs for n in accel],
+                        _mount_rows(mount_rpy_deg)[2],
+                        _adc_status(gyro, _count_limits(gs, gr), math.radians(gs)),
+                        _adc_status(accel, _count_limits(acs, ar), G*acs))
 
 
 class ImuSensor:
@@ -90,16 +120,15 @@ class ImuSensor:
         self.accel_walk = [0., 0., 0.]
         self.factor = self.options["stress_factor"] if self.mode == "stress" else 1.
 
-    def _convert(self, true, gains, bias, noise, diffusion, walk, dt, step, limit):
+    def _convert(self, true, gains, bias, noise, diffusion, walk, dt, step, limit, si_per_count):
         values = []
-        low = max(-32768, math.ceil(-limit/step))
-        high = min(32767, math.floor(limit/step))
+        low, high = _count_limits(step, limit)
         for i in range(3):
             walk[i] += self.rng.gauss(0., diffusion[i] * self.factor * math.sqrt(dt))
             value = true[i]*gains[i] + bias[i] + walk[i] + self.rng.gauss(0., noise[i]*self.factor)
             count = max(low, min(high, round(value / step)))
-            values.append(count * step)
-        return values
+            values.append(count)
+        return [n * step for n in values], _adc_status(values, (low, high), si_per_count)
 
     def sample(self, car, now, dt):
         """dt is elapsed acquisition time, including scheduler jitter. A reset starts at dt=0."""
@@ -118,13 +147,14 @@ class ImuSensor:
         accel = [forward*x[i] + left*y[i] + up[i] for i in range(3)]
         gyro = [math.degrees(body.angular_velocity)*z for z in up]
         latency = 0.
+        gyro_adc = accel_adc = None
         if self.mode != "ideal":
             opt = self.options
-            gyro = self._convert(gyro, opt["gyro_scale"], opt["gyro_bias_dps"], opt["gyro_noise_dps"],
+            gyro, gyro_adc = self._convert(gyro, opt["gyro_scale"], opt["gyro_bias_dps"], opt["gyro_noise_dps"],
                                  opt["gyro_walk_dps_sqrt_s"], self.gyro_walk, dt,
-                                 opt["dps_per_count"], opt["gyro_range_dps"])
-            accel = self._convert(accel, opt["accel_scale"], opt["accel_bias_g"], opt["accel_noise_g"],
+                                 opt["dps_per_count"], opt["gyro_range_dps"], math.radians(opt["dps_per_count"]))
+            accel, accel_adc = self._convert(accel, opt["accel_scale"], opt["accel_bias_g"], opt["accel_noise_g"],
                                   opt["accel_walk_g_sqrt_s"], self.accel_walk, dt,
-                                  opt["g_per_count"], opt["accel_range_g"])
+                                  opt["g_per_count"], opt["accel_range_g"], G*opt["g_per_count"])
             latency = opt["latency_s"]*self.factor
-        return _measurement(now, now + latency, gyro, accel, up)
+        return _measurement(now, now + latency, gyro, accel, up, gyro_adc, accel_adc)

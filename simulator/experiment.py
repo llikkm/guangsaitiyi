@@ -19,6 +19,10 @@ def sample(w, commands):
             cars[-1]["wall_fix"] = asdict(fix) if fix else None
         if getattr(w, "sensor_config", None) is not None:
             obs = w.observation(i)
+            cars[-1].update(navigation_time=obs.navigation_time, last_valid_fix_time=obs.last_valid_fix_time,
+                            localization_age_s=obs.localization_age_s, localization_health=obs.localization_health,
+                            imu_health=asdict(obs.imu_health), encoder_health=asdict(obs.encoder_health),
+                            lidar_health=asdict(obs.lidar_health))
             scan = obs.lidar_sample
             cars[-1].update(navigation_pose=obs.navigation_pose,
                             scan_tick=w.suites[i].delivery_tick,

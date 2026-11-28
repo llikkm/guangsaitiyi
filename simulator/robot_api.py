@@ -9,14 +9,22 @@ if TYPE_CHECKING:
 from wall_localization import WallFix, pavo_scan
 
 
+class InvalidCommand(ValueError):
+    pass
+
+
+def numeric(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 @dataclass(frozen=True, slots=True)
 class MotorCommand:
     left_pwm: float
     right_pwm: float
 
     def __post_init__(self):
-        if not all(-1 <= x <= 1 for x in (self.left_pwm, self.right_pwm)):
-            raise ValueError("PWM must be in [-1, 1]")
+        if not all(numeric(x) and -1 <= x <= 1 for x in (self.left_pwm, self.right_pwm)):
+            raise InvalidCommand("PWM must be in [-1, 1]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,8 +33,13 @@ class WheelSpeed:
     right: float
 
     def __post_init__(self):
-        if not all(math.isfinite(x) for x in (self.left, self.right)):
-            raise ValueError("Wheel targets must be finite mm/s")
+        if not all(numeric(x) for x in (self.left, self.right)):
+            raise InvalidCommand("Wheel targets must be finite mm/s")
+
+
+@dataclass(frozen=True, slots=True)
+class EmergencyStop:
+    """Latch this team until an explicit supervisor reset."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +62,20 @@ class ScanSample:
 
 
 @dataclass(frozen=True, slots=True)
+class SampleHealth:
+    state: str
+    age_s: float | None
+
+
+def sample_health(now, stamp, limit, saturated=False):
+    if stamp is None:
+        return SampleHealth("missing", None)
+    age = max(0., now - stamp)
+    state = "stale" if age > limit else "saturated" if saturated else "fresh"
+    return SampleHealth(state, age)
+
+
+@dataclass(frozen=True, slots=True)
 class Observation:
     time: float
     estimated_pose: tuple
@@ -64,6 +91,14 @@ class Observation:
     imu_sample: "ImuSample | None" = None
     encoder_sample: "EncoderSample | None" = None
     corrected_pose: tuple | None = None
+
+    navigation_time: float | None = None
+    last_valid_fix_time: float | None = None
+    localization_age_s: float | None = None
+    localization_health: str = "uninitialized"
+    imu_health: SampleHealth | None = None
+    encoder_health: SampleHealth | None = None
+    lidar_health: SampleHealth | None = None
 
     @property
     def navigation_pose(self):
@@ -85,6 +120,10 @@ class Observation:
     @staticmethod
     def set_wheel_speed(left, right):
         return WheelSpeed(left, right)
+
+    @staticmethod
+    def emergency_stop():
+        return EmergencyStop()
 
     @staticmethod
     def stop():

@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import SENSOR_REFERENCE, Plant, settings
+from sil_core import CONTROL_REFERENCE, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -73,6 +73,12 @@ def encode(value):
 
 def validate_profile(o):
     c = o["config"]
+    if "safety" in o:
+        timeout = o["safety"]["command_timeout_s"]
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("命令有效期须为有限正数")
+    if c.get("speed_integral_limit", 0) < 0:
+        raise ValueError("积分上限须非负")
     if "sensors" in o:
         imu = o["sensors"]["imu"]
         if imu["gyro_range_dps"] > 32768 * imu["dps_per_count"]:
@@ -92,7 +98,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.2 · 传感器与动力学实验台")
+        root.title("光电象棋 V2.3.1 · 传感器与动力学实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -106,7 +112,7 @@ class Workbench:
                                   ("保存方案","F7",self.save),("载入方案","F8",self.load),("回放日志","F9",self.replay)):
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
-        self.populate(settings(SENSOR_REFERENCE))
+        self.populate(settings(CONTROL_REFERENCE))
 
     def surface(self):
         self.surface_index = (self.surface_index+1)%len(SURFACES)
@@ -159,6 +165,12 @@ class Workbench:
         run = options.get("run",{"seed":42,"seconds":120,"speed_factor":1.0})
         self.base["run"] = dict(run)
         page = self.page("实验与场地")
+        if "safety" in options:
+            if "speed_integral_limit" in options["config"]:
+                self.field(page,("config","speed_integral_limit"),"轮速误差积分上限 mm",
+                           options["config"]["speed_integral_limit"])
+            key = "command_timeout_s"
+            self.field(page,("safety",key),"命令有效期 s",options["safety"][key],False)
         for key,value in run.items(): self.field(page,("run",key),key,value,False)
         self.field(page,("fps",),"fps",options["fps"],False)
         self.field(page,("scene",),"scene",options["scene"],False)
@@ -226,6 +238,7 @@ class Workbench:
         try:
             o = settings(path) if path.endswith(".toml") else json.loads(Path(path).read_text(encoding="utf8"))
             if "dynamics" not in o: raise ValueError("请选择 V2.1 方案")
+            o.setdefault("safety", {"command_timeout_s": 0.15})
             validate_profile(o)
             self.populate(o)
         except (ValueError,OSError,TypeError,KeyError) as exc: messagebox.showerror("载入方案",str(exc))

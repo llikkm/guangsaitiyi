@@ -11,7 +11,7 @@ import pymunk as pm
 from control import clamp
 from physics import World
 from wall_localization import RectangleLocator, WallTracker
-from robot_api import MotorCommand, Observation, WheelSpeed
+from robot_api import MotorCommand, Observation, WheelSpeed, sample_health
 from rules import config
 from units import counts_to_travel, turns_to_counts
 from dynamics import DynamicCar, vehicle_config
@@ -20,6 +20,7 @@ from dynamics import DynamicCar, vehicle_config
 REFERENCE = Path(__file__).with_name("v2.toml")
 DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
+CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
 TASKS = ("motor_hz", "pid_hz", "encoder_hz", "imu_hz", "control_hz",
          "navigation_hz", "scan_rate")
 
@@ -77,6 +78,8 @@ def settings(path=REFERENCE):
         for key in ("lidar_dense_step_deg", "lidar_noise_mm", "lidar_quantum_mm"):
             if key not in data["sensors"].get("lidar", {}):
                 sources.setdefault("sensors.lidar." + key, "实测")
+    if "safety" in data:
+        options["safety"] = dict(data["safety"])
     return options
 
 
@@ -108,7 +111,11 @@ class SpeedLoop:
         error = target - measured
         change = 0 if self.previous is None else (error-self.previous)/dt
         self.previous = error
-        integral = self.integral + error*dt
+        limit = c.get("speed_integral_limit", math.inf)
+        if math.isnan(limit) or limit < 0:
+            raise ValueError("speed_integral_limit must be nonnegative")
+        self.integral = clamp(self.integral, limit)
+        integral = clamp(self.integral + error*dt, limit)
         raw = (target/(full_speed or c["speed"]) + c["speed_kp"]*error +
                c["speed_ki"]*integral + c["speed_kd"]*change)
         if abs(raw) <= 1 or raw*error < 0:
@@ -261,15 +268,39 @@ class Plant(World):
         if self.sensor_config is not None:
             suite = self.suites[i]
             scan, imu, encoder = suite.scan, suite.imu_sample, suite.encoder
+            now = self.elapsed / rate
+            anchor = suite.tracker.anchor
+            stamp = anchor[0].time if anchor else None
+            age = now - stamp if anchor else None
+            lidar_limit = 3 * suite.lidar.period
+            fix = self.wall_fixes[i]
+            health = ("uninitialized" if not anchor else "stale" if age > lidar_limit else
+                      "degraded" if fix is None or fix.pose is None else "fresh")
             return Observation(self.elapsed/rate, tuple(self.estimates[i].pose), self.scans[i],
                                scan.time if scan else 0., self.gyros[i], imu.time if imu else 0.,
                                self.counts[i], encoder.time if encoder else 0., self.wall_fixes[i],
                                scan, imu, encoder,
                                suite.tracker.predict(suite.tracker.anchor, self.estimates[i].pose)
-                               if suite.tracker.anchor else None)
+                               if anchor else None,
+                               now, stamp, age, health,
+                               sample_health(now, imu.time if imu else None, 3/self.c["imu_hz"],
+                                             bool(imu and imu.saturated)),
+                               sample_health(now, encoder.time if encoder else None, 3/self.c["encoder_hz"]),
+                               sample_health(now, scan.time if scan else None, lidar_limit))
+        anchor = self.wall_trackers[i].anchor
+        last_fix = anchor[0].time if anchor else None
+        age = self.elapsed/rate - last_fix if anchor else None
+        health = ("uninitialized" if not anchor else "stale" if age > 3/self.c["scan_rate"]
+                  else "degraded" if self.wall_fixes[i].pose is None else "fresh")
         return Observation(self.elapsed/rate, tuple(self.estimates[i].pose),
                            tuple(self.scans[i]), self.scan_tick/rate, self.gyros[i],
-                           self.imu_tick/rate, self.counts[i], self.encoder_tick/rate, self.wall_fixes[i])
+                           self.imu_tick/rate, self.counts[i], self.encoder_tick/rate, self.wall_fixes[i],
+                           navigation_time=self.elapsed/rate,
+                           last_valid_fix_time=last_fix, localization_age_s=age,
+                           localization_health=health,
+                           imu_health=sample_health(self.elapsed/rate, self.imu_tick/rate, 3/self.c["imu_hz"]),
+                           encoder_health=sample_health(self.elapsed/rate,self.encoder_tick/rate,3/self.c["encoder_hz"]),
+                           lidar_health=sample_health(self.elapsed/rate,self.scan_tick/rate,3/self.c["scan_rate"]))
 
 
 def load_controller(team, index):
@@ -299,40 +330,130 @@ class Simulation:
                         for i,team in enumerate(options["teams"])]
         self.world = Plant(self.options["config"],seed,self.options["scene"],vehicles,
                            self.options.get("sensors"))
-        self.manual = {}
+        from safety import ManualInputs, SafetySupervisor
+        self.supervisors = ([SafetySupervisor(options["safety"]["command_timeout_s"]) for _ in range(2)]
+                            if "safety" in options else [])
+        self.manual = ManualInputs(lambda: self.world.elapsed / self.world.c["rate"])
+        self.pending_safety = [[], []]
+        self.last_manual_stamp = [None, None]
         self.controllers = []
         self.hashes = []
         if not replay:
             for i,team in enumerate(self.options["teams"]):
-                controller,digest = load_controller(team,i)
+                try:
+                    controller,digest = load_controller(team,i)
+                except Exception as exc:
+                    if not self.supervisors:
+                        raise
+                    self.trip(i, "controller_load:" + type(exc).__name__)
+                    controller,digest = None,None
                 self.controllers.append(controller)
                 self.hashes.append(digest)
         self.reset_control()
 
     def reset_control(self):
+        if self.supervisors and hasattr(self, "commands"):
+            for i in range(2):
+                self.pending_safety[i].append(["round_stop"])
+                self.last_manual_stamp[i] = self.manual.stamps.get(i)
         self.commands = [MotorCommand(0,0)]*2
         self.pwm = [(0.,0.)]*2
         self.loops = [[SpeedLoop(),SpeedLoop()] for _ in range(2)]
         self.last = {}
-        for controller,team in zip(self.controllers,self.options["teams"]):
-            controller.reset(copy.deepcopy(team.get("options",{})))
+        for i,(controller,team) in enumerate(zip(self.controllers,self.options["teams"])):
+            if controller is not None:
+                try:
+                    controller.reset(copy.deepcopy(team.get("options",{})))
+                except Exception as exc:
+                    if not self.supervisors:
+                        raise
+                    self.trip(i, "controller_reset:" + type(exc).__name__)
+
+    def trip(self, team, reason="emergency_stop"):
+        self.pending_safety[team].append(["fault", reason])
+
+    def reset_fault(self, team):
+        self.pending_safety[team].append(["reset"])
+
+    def _control_cycle(self, team, controller, task, dt, now, actions):
+        from robot_api import EmergencyStop, InvalidCommand
+        if self.supervisors[team].state == "fault":
+            return
+        try:
+            if task == "navigation_hz":
+                if team not in self.manual and hasattr(controller, "plan"):
+                    controller.plan(self.world.observation(team), dt)
+                return
+            if team in self.manual:
+                stamp = self.manual.stamps[team]
+                if self.last_manual_stamp[team] == stamp:
+                    return
+                self.last_manual_stamp[team] = stamp
+                cmd = self.manual[team]
+            elif controller is not None:
+                stamp = now
+                cmd = controller.update(self.world.observation(team), dt)
+            else:
+                actions.append(["fault", "controller_unavailable"])
+                return
+            if cmd is None:  # Producer has no new command; never renew the lease.
+                return
+            if isinstance(cmd, EmergencyStop):
+                actions.append(["fault", "emergency_stop"])
+                return
+            if not isinstance(cmd, (WheelSpeed, MotorCommand)):
+                raise InvalidCommand("Unsupported command")
+            mode,left,right = pack(cmd)
+            limit = self.world.cars[team].c["speed"] if mode == "speed" else 1.
+            if not all(isinstance(v,(int,float)) and not isinstance(v,bool) and
+                       math.isfinite(v) and abs(v) <= limit for v in (left,right)):
+                raise InvalidCommand("Invalid setpoint")
+            actions.append(["command",mode,left,right,stamp])
+        except InvalidCommand:
+            actions.append(["fault", "invalid_command"])
+        except Exception as exc:
+            actions.append(["fault", f"controller_{task}:" + type(exc).__name__])
 
     def step(self, recorded=None):
         w = self.world
         tick, c = w.elapsed,w.c
         if w.match.result:
             raise ValueError("Match has finished")
+        now = tick / c["rate"]
+        safety_inputs = self.pending_safety
+        self.pending_safety = [[], []]
+        safety_events = [[], []]
+        reset_tick = [False, False]
         if recorded is not None:
             if recorded["tick"] != tick or len(recorded["commands"]) != 2:
                 raise ValueError("Invalid replay input sequence")
             types = {"pwm": MotorCommand,"speed": WheelSpeed}
-            self.commands = [types[mode](left,right) for mode,left,right in recorded["commands"]]
+            if self.supervisors:
+                safety_inputs = recorded["safety_inputs"]
+            else:
+                self.commands = [types[mode](left,right) for mode,left,right in recorded["commands"]]
+        for i, supervisor in enumerate(self.supervisors):
+            supervisor.advance(now, safety_events[i])
+            for action in safety_inputs[i]:
+                supervisor.apply(action, now, safety_events[i])
+                if action[0] == "reset":
+                    reset_tick[i] = True
+                    self.last_manual_stamp[i] = self.manual.stamps.get(i)
+            self.commands[i] = supervisor.command
         for task in ("navigation_hz","control_hz","pid_hz"):
             if not w.schedule.due(task,tick):
                 continue
             dt = (tick-self.last[task])/c["rate"] if task in self.last else 1/c[task]
             self.last[task] = tick
             for i,controller in enumerate(self.controllers):
+                if self.supervisors:
+                    if task != "pid_hz" and not reset_tick[i]:
+                        start = len(safety_inputs[i])
+                        self._control_cycle(i, controller, task, dt, now, safety_inputs[i])
+                        for action in safety_inputs[i][start:]:
+                            self.supervisors[i].apply(action, now, safety_events[i])
+                        self.commands[i] = self.supervisors[i].command
+                    continue
                 if task == "navigation_hz" and hasattr(controller,"plan"):
                     controller.plan(w.observation(i),dt)
                 if task == "control_hz":
@@ -353,6 +474,12 @@ class Simulation:
             self.pwm = [(0.,0.)]*2
         row = dict(tick=tick,time_s=tick/c["rate"],commands=list(map(pack,self.commands)),
                    pwm=[list(pair) for pair in self.pwm])
+        if self.supervisors:
+            row.update(safety_inputs=safety_inputs, safety_events=safety_events)
+            # A fault takes effect even between two motor-task latch ticks.
+            for i, supervisor in enumerate(self.supervisors):
+                if supervisor.state != "active" and w.vehicles:
+                    w.cars[i].duty = (0., 0.)
         if recorded is not None and row != recorded:
             raise ValueError(f"Replay diverged at tick {tick}")
         old_round = w.match.round

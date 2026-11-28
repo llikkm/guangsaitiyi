@@ -1,5 +1,11 @@
 # 测试记录
 
+## V2.3.1
+
+2026-11-28，Windows 原生 SDL、Python 3.12，全量 87 项通过，0 跳过。开发前复跑原有 74 项也全部通过。新增命令超时、控制器异常、急停与复位、失锁后继续预测、IMU 削顶和速度环测试。运行 `python -m unittest discover -s simulator -v`。默认双车算法、种子 42 的 120 秒正式入口记录共 24000 个物理步，0 个故障事件，终场比分 0∶0。回放逐拍核对 PWM 和安全事件，并确认终态一致。另在单独的加载台架连续运行 120 秒，见下列结果。
+
+[PI 响应、载荷与编码器延迟](experiments/pi_response.md) · [三种 dense 工况、拟合成功率与恢复](experiments/dense.md) · [审计复算](experiments/audit_baseline.py)
+
 ## V2.2.3 密扫高速转动对照
 
 ![三档角速度的仿真有效帧数](dense-spin.png)
