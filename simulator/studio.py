@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import RECOVERY_REFERENCE, Plant, settings
+from sil_core import NAVIGATION_REFERENCE, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -72,16 +72,18 @@ def encode(value):
     return value if isinstance(value,str) else json.dumps(value,ensure_ascii=False)
 
 
-ACTION_NAMES = {"velocity":"速度与角速度", "heading":"指定航向行驶", "distance":"行驶指定距离",
+ACTION_NAMES = {"pose_segmented":"目标位姿 · 分段式","pose_continuous":"目标位姿 · 连续式","velocity":"速度与角速度", "heading":"指定航向行驶", "distance":"行驶指定距离",
                 "rotate_by":"相对转角", "rotate_to":"绝对航向", "arc":"圆弧", "stop":"停车"}
 MOTION_FIELDS = {"velocity": ("speed","omega","duration","accel","angular_accel"),
                  "heading": ("speed","angle","duration","accel","angular_accel"),
                  "distance": ("distance","speed","accel"), "rotate_by": ("angle","turn_speed","angular_accel"),
                  "rotate_to": ("angle","turn_speed","angular_accel"), "arc": ("radius","angle","speed","turn_speed","accel","angular_accel"),
                  "stop": ()}
-MOTION_VALUES = {"speed":200,"omega":0,"duration":2,"accel":500,"angular_accel":180,
+for name in ("pose_segmented","pose_continuous"):
+    MOTION_FIELDS[name] = ("x","y","angle","speed","turn_speed","accel")
+MOTION_VALUES = {"x":1100,"y":800,"speed":200,"omega":0,"duration":2,"accel":500,"angular_accel":180,
                  "distance":500,"angle":90,"turn_speed":150,"radius":300,"timeout":""}
-MOTION_LABELS = {"speed":"线速度 mm/s","omega":"角速度 °/s","duration":"持续时间 s","accel":"线加速度 mm/s²",
+MOTION_LABELS = {"x":"目标 X mm","y":"目标 Y mm","speed":"线速度 mm/s","omega":"角速度 °/s","duration":"持续时间 s","accel":"线加速度 mm/s²",
                  "angular_accel":"角加速度 °/s²","distance":"距离 mm","angle":"角度 °",
                  "turn_speed":"转速 °/s","radius":"半径 mm","timeout":"超时 s（可留空）"}
 
@@ -145,9 +147,12 @@ class MotionEditor:
         for i,key in enumerate(fields):
             optional = key in ("timeout","duration") or (kind=="heading" and key=="angle")
             value = action.get(key,"" if optional else MOTION_VALUES[key]) if action else MOTION_VALUES[key]
+            if kind.startswith("pose_") and key=="angle":
+                value = (action or {}).get(key,"")
             var = tk.StringVar(value=value)
             self.values[key] = var
             title = MOTION_LABELS[key]
+            if kind.startswith("pose_") and key=="angle": title = "终点航向 °（可留空）"
             if key=="duration": title += "（留空持续运行）"
             if kind=="heading" and key=="angle": title += "（留空保持当前航向）"
             ttk.Label(self.params,text=title).grid(row=i,column=0,sticky="w",pady=2)
@@ -161,7 +166,7 @@ class MotionEditor:
         value = {"kind":self.action_kind(), **self.extra}
         for key,var in self.values.items():
             if not var.get().strip() and (key in ("timeout","duration") or
-                                         (value["kind"]=="heading" and key=="angle")): continue
+                                         ((value["kind"]=="heading" or value["kind"].startswith("pose_")) and key=="angle")): continue
             try:
                 number = float(var.get())
                 if not math.isfinite(number): raise ValueError
@@ -244,7 +249,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.3a · 运动控制实验台")
+        root.title("光电象棋 V2.3.3b · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -259,7 +264,7 @@ class Workbench:
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
         root.bind("<F10>",lambda _:self.motion_editor())
-        self.populate(settings(RECOVERY_REFERENCE))
+        self.populate(settings(NAVIGATION_REFERENCE))
 
     def motion_editor(self):
         if not self.base.get("safety") or not self.base.get("sensors"):

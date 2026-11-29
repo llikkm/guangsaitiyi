@@ -21,6 +21,7 @@ REFERENCE = Path(__file__).with_name("v2.toml")
 DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
+NAVIGATION_REFERENCE = REFERENCE.with_name("v233b.toml")
 RECOVERY_REFERENCE = REFERENCE.with_name('v233a.toml')
 MOTION_REFERENCE = REFERENCE.with_name("v232.toml")
 TASKS = ("motor_hz", "pid_hz", "encoder_hz", "imu_hz", "control_hz",
@@ -82,7 +83,7 @@ def settings(path=REFERENCE):
                 sources.setdefault("sensors.lidar." + key, "实测")
     if "safety" in data:
         options["safety"] = dict(data["safety"])
-    for key in ("motion", "motion_test"):
+    for key in ("motion", "motion_test", "navigation"):
         if key in data:
             options[key] = data[key]
     return options
@@ -370,6 +371,11 @@ class Simulation:
             test = options["motion_test"]
             self.start_motion(test["team"], test["actions"])
 
+    def navigate_to(self, team, x, y, heading=None, algorithm="segmented", **options):
+        if heading is not None:
+            options["angle"] = heading
+        self.start_motion(team,[dict(kind="pose_"+algorithm,x=x,y=y,**options)])
+
     def start_motion(self, team, actions):
         from motion import MotionController
         if self.replay or not self.supervisors or not self.world.sensor_config:
@@ -390,6 +396,10 @@ class Simulation:
             k: v for k, v in cfg.items() if k not in ("left_limit", "right_limit")})
         now = self.world.elapsed / self.world.c["rate"]
         job.start(copy.deepcopy(actions), now)
+        for row in job.actions:
+            if row["kind"].startswith("pose_") and not (0 <= row["x"] <= self.world.c["width"]
+                                                       and 0 <= row["y"] <= self.world.c["height"]):
+                raise ValueError("Target coordinates must be inside the field")
         self.motions[team] = job
         self.motion_owned[team] = True
         self.manual.pop(team, None)

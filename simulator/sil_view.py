@@ -98,7 +98,24 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
     if sim.supervisors:
         gate = sim.supervisors[team]
         line(f"安全 {gate.state}  {gate.reason or ''}",left+138,501)
-    if job:
+    if job and job.get("goal"):
+        e = job.get("final_heading_error")
+        yaw = "—" if e is None else f"{e:.1f}°"
+        err = job.get("position_error")
+        distance = "—" if err is None else f"{err:.1f} mm"
+        names = {"plan":"计算目标误差","turn":"对准行驶方向","drive":"定距行驶","steer":"连续转向",
+                 "crossing":"穿越中心","waiting_exit_fix":"等待出口定位","confirm":"停车确认",
+                 "waiting_localization":"等待定位","final_turn":"对准终点航向",
+                 "waiting_final_heading_fix":"等待航向确认","confirmed":"已确认到达",
+                 "predicted_unconfirmed":"预测到达，未经确认"}
+        phase = names.get(job["phase"],job["phase"])
+        algorithm = "分段式" if job["algorithm"] == "segmented" else "连续式"
+        line(f"{algorithm}   {phase}   {job['state']}",left+10,525)
+        line(f"距离 {distance}   终点航向差 {yaw}",left+10,546)
+        gx,gy,gh = job["goal"]
+        goal_heading = "任意" if gh is None else f"{gh:g}°"
+        line(f"目标 ({gx:g}, {gy:g}) mm   航向 {goal_heading}   {job['reason']}",24,634)
+    elif job:
         details = motion_dashboard(job)
         line(details[0] + "    " + details[1],left+10,525)
         line(details[4] + "    " + details[5],left+10,546)
@@ -129,6 +146,8 @@ def watch(sim,advance,speed):
         recovery_enabled = bool(w.sensor_config and w.suites[0].recovery)
         if recovery_enabled:
             version = '2.3.3a'
+        if "navigation" in sim.options:
+            version = "2.3.3b"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
@@ -254,6 +273,16 @@ def watch(sim,advance,speed):
                         path.append(px(*car.body.position))
             screen.fill((20,31,40))
             draw(w,team,trails,target)
+            job = sim.motion_status(team)
+            if job and job.get("goal"):
+                gx, gy, yaw = job["goal"]
+                marker = px(gx,gy)
+                if job.get("origin"):
+                    pg.draw.line(screen,(238,192,101),px(*job["origin"]),marker,1)
+                pg.draw.circle(screen,(255,214,104),marker,7,2)
+                if yaw is not None:
+                    a = math.radians(yaw)
+                    pg.draw.line(screen,(255,214,104),marker,px(gx+85*math.cos(a),gy+85*math.sin(a)),3)
             mode = "手动" if team in sim.manual else ("算法" if sim.controllers else "回放")
             draw_sidebar(screen,font,sim,team,version,mode,speed,fps,paused,action_message)
             for rect,name,_ in controls:

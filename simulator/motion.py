@@ -13,8 +13,12 @@ FIELDS = {
     "arc": {"radius", "angle", "speed", "turn_speed"},
     "stop": set(),
 }
+POSE_ACTIONS = ("pose_segmented", "pose_continuous")
+for pose_kind in POSE_ACTIONS:
+    FIELDS[pose_kind] = {"x", "y", "angle", "speed", "turn_speed"}
+
 REQUIRED = {"distance": ("distance",), "rotate_by": ("angle",), "rotate_to": ("angle",),
-            "arc": ("radius", "angle")}
+            "arc": ("radius", "angle"), **dict.fromkeys(POSE_ACTIONS, ("x","y"))}
 DEFAULTS = dict(speed=200., turn_speed=150., accel=500., angular_accel=240.,
                 distance_tolerance=7., angle_tolerance=1.0, heading_kp=3., heading_kd=.28, rate_kp=.22,
                 startup_timeout=0.75, no_progress_timeout=1.25,
@@ -47,6 +51,8 @@ def validate_actions(actions):
                 raise ValueError("duration must be nonnegative")
         if kind == "distance" and row.get("speed", 1.) <= 0:
             raise ValueError("distance speed must be positive; distance sets the direction")
+        if kind in POSE_ACTIONS and row.get("speed",1.) <= 0:
+            raise ValueError("Navigation speed must be positive")
         if kind == "arc" and row.get("speed", 1.) == 0:
             raise ValueError("arc speed must be nonzero")
         copied.append(dict(row))
@@ -74,7 +80,7 @@ class MotionController:
         self.index = 0
         self.state, self.reason = "idle", ""
         self.progress = self.heading_error = self.v = self.w = 0.
-        self.started = self.active = None
+        self.started = self.active = self.navigator = None
 
     def start(self, actions, now=None):
         sequence = validate_actions(actions)
@@ -86,6 +92,7 @@ class MotionController:
         self._begin(now)
 
     def _begin(self, now):
+        self.navigator = None
         self.started, self.active = now, None
         self.progress = self.heading_error = self.v = self.w = 0.
         self.last_gyro = self.last_nav = self.last_fix = self.origin = None
@@ -93,6 +100,11 @@ class MotionController:
         self.fix_count = 0
         self.initial_heading = self.rotation = self.best = 0.
         self.last_progress = now
+
+    def go_to_pose(self, x, y, heading=None, algorithm="segmented", now=None, **options):
+        if heading is not None:
+            options["angle"] = heading
+        self.start([dict(kind="pose_"+algorithm, x=x, y=y, **options)], now)
 
     def set_velocity(self, v, omega=0., now=None, **options):
         self.start([dict(kind="velocity", speed=v, omega=omega, **options)], now)
@@ -132,7 +144,7 @@ class MotionController:
         kind = self.actions[self.index]["kind"] if self.actions else None
         return dict(state=self.state, action=kind, index=self.index, progress=self.progress,
                     target_v=self.v, target_omega=self.w, heading_error=self.heading_error,
-                    reason=self.reason)
+                    reason=self.reason, **(self.navigator.status() if self.navigator else {}))
 
     def _fail(self, reason):
         self.state, self.reason = "failed", reason
@@ -211,6 +223,11 @@ class MotionController:
             return self._fail("invalid_time")
         row = self.actions[self.index]
         kind = row["kind"]
+        if kind in POSE_ACTIONS:
+            from pose_navigation import PoseNavigation
+            if self.navigator is None:
+                self.navigator = PoseNavigation(self, row)
+            return self.navigator.update(obs, dt)
         if "timeout" in row and now - self.started > row["timeout"]:
             return self._fail("timeout")
         if kind == "stop":

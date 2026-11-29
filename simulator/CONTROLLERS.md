@@ -1,5 +1,9 @@
 # V2 控制器接口
 
+## V2.3.3b 目标位姿
+
+调用 `motion.go_to_pose(x, y, heading=None, algorithm="segmented", now=obs.time)`，随后在控制回调返回 `motion.update(obs, dt)`。可选算法为 segmented 和 continuous。读取 status 中的 phase、position_error（mm）和 final_heading_error（°）。只有 completed 表示雷达确认，predicted_unconfirmed 会停车并终止序列。[接口、可选参数与终态](V2.3.3b手册.md)
+
 ## V2.3.3a 定位恢复
 
 启用恢复后，读取观测快照 `obs.recovery_status` 获取 state、reason、detail、count、elapsed_s。旧配置返回 None。等待定位时继续检查 `localization_health`。成功恢复只重建雷达锚点。[状态与操作](V2.3.3a手册.md)
