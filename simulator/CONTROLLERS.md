@@ -1,5 +1,9 @@
 # V2 控制器接口
 
+## V2.3.2 运动任务
+
+每辆车持有一个 MotionController。发起动作或序列后，继续从原来的 `update(robot, dt)` 返回 `job.update(robot, dt)`，由原轮速环和安全监督执行。线速度为 mm/s，运动接口角度为度，Observation 原接口仍用弧度。[完整示例、状态字段与故障原因](V2.3.2手册.md)
+
 ## V2.3.1
 
 `update(robot, dt)` 返回本拍的新命令，返回 None 表示没有更新。普通停车用 `robot.stop()`，需锁存的急停用 `robot.emergency_stop()`。显式复位由操作者执行。超出限速的目标在新版本触发 invalid_command。

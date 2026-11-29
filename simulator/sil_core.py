@@ -21,6 +21,7 @@ REFERENCE = Path(__file__).with_name("v2.toml")
 DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
+MOTION_REFERENCE = REFERENCE.with_name("v232.toml")
 TASKS = ("motor_hz", "pid_hz", "encoder_hz", "imu_hz", "control_hz",
          "navigation_hz", "scan_rate")
 
@@ -80,6 +81,9 @@ def settings(path=REFERENCE):
                 sources.setdefault("sensors.lidar." + key, "实测")
     if "safety" in data:
         options["safety"] = dict(data["safety"])
+    for key in ("motion", "motion_test"):
+        if key in data:
+            options[key] = data[key]
     return options
 
 
@@ -349,11 +353,63 @@ class Simulation:
                     controller,digest = None,None
                 self.controllers.append(controller)
                 self.hashes.append(digest)
+        self.motions = [None, None]
+        self.motion_owned = [False, False]
+        self.motion_events = []
+        self.playback_motion = [None, None]
+        self.replay = replay
         self.reset_control()
+        if not replay and options.get("motion_test"):
+            test = options["motion_test"]
+            self.start_motion(test["team"], test["actions"])
+
+    def start_motion(self, team, actions):
+        from motion import MotionController
+        if self.replay or not self.supervisors or not self.world.sensor_config:
+            raise ValueError("Motion tests require live sensor and safety profiles")
+        if type(team) is not int or team not in (0, 1):
+            raise ValueError("Select team 0 or 1")
+        if self.supervisors[team].state == "fault":
+            raise ValueError("Reset the latched fault before starting a motion")
+        car = self.world.cars[team]
+        cfg = self.options.get("motion", {}) | self.options["teams"][team].get("motion", {})
+        limits = []
+        for key, free in zip(("left_limit", "right_limit"), getattr(car, "free_speeds", (car.c["speed"],)*2)):
+            limit = cfg.get(key, car.c["speed"])
+            if not math.isfinite(limit) or limit <= 0:
+                raise ValueError(f"Invalid {key}")
+            limits.append(min(limit, car.c["speed"], free))
+        job = MotionController(car.c["track"], *limits, options={
+            k: v for k, v in cfg.items() if k not in ("left_limit", "right_limit")})
+        now = self.world.elapsed / self.world.c["rate"]
+        job.start(copy.deepcopy(actions), now)
+        self.motions[team] = job
+        self.motion_owned[team] = True
+        self.manual.pop(team, None)
+        self.motion_events.append(dict(team=team, event="start", actions=copy.deepcopy(actions)))
+
+    def motion_status(self, team):
+        if self.replay:
+            return self.playback_motion[team]
+        job = self.motions[team]
+        return job.status() if job is not None else None
+
+    def cancel_motion(self, team, reason="cancelled"):
+        if self.motion_owned[team]:
+            self.motions[team].cancel(reason)
+            self.motion_events.append(dict(team=team,event="cancel",reason=reason))
+            stamp = self.world.elapsed / self.world.c["rate"]
+            self.pending_safety[team].append(["command","pwm",0.,0.,stamp])
+
+    def release_motion(self, team):
+        if self.motion_owned[team]:
+            self.cancel_motion(team, "operator_takeover")
+            self.motion_owned[team] = False
 
     def reset_control(self):
         if self.supervisors and hasattr(self, "commands"):
             for i in range(2):
+                self.release_motion(i)
                 self.pending_safety[i].append(["round_stop"])
                 self.last_manual_stamp[i] = self.manual.stamps.get(i)
         self.commands = [MotorCommand(0,0)]*2
@@ -381,10 +437,13 @@ class Simulation:
             return
         try:
             if task == "navigation_hz":
-                if team not in self.manual and hasattr(controller, "plan"):
+                if not self.motion_owned[team] and team not in self.manual and hasattr(controller, "plan"):
                     controller.plan(self.world.observation(team), dt)
                 return
-            if team in self.manual:
+            if self.motion_owned[team]:
+                stamp = now
+                cmd = self.motions[team].update(self.world.observation(team), dt)
+            elif team in self.manual:
                 stamp = self.manual.stamps[team]
                 if self.last_manual_stamp[team] == stamp:
                     return
@@ -480,6 +539,15 @@ class Simulation:
             for i, supervisor in enumerate(self.supervisors):
                 if supervisor.state != "active" and w.vehicles:
                     w.cars[i].duty = (0., 0.)
+        if recorded is not None and "motion_status" in recorded:
+            self.playback_motion = recorded["motion_status"]
+            row.update(motion_status=self.playback_motion, motion_events=recorded["motion_events"])
+        elif any(self.motions) or self.motion_events:
+            for i,job in enumerate(self.motions):
+                if job and self.supervisors[i].state == "fault" and job.status()["state"] == "running":
+                    job.cancel(self.supervisors[i].reason)
+            row.update(motion_status=[self.motion_status(i) for i in range(2)], motion_events=self.motion_events)
+        self.motion_events = []
         if recorded is not None and row != recorded:
             raise ValueError(f"Replay diverged at tick {tick}")
         old_round = w.match.round

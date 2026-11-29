@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import CONTROL_REFERENCE, Plant, settings
+from sil_core import MOTION_REFERENCE, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -71,8 +71,153 @@ def encode(value):
     return value if isinstance(value,str) else json.dumps(value,ensure_ascii=False)
 
 
+ACTION_NAMES = {"velocity":"速度与角速度", "heading":"指定航向行驶", "distance":"行驶指定距离",
+                "rotate_by":"相对转角", "rotate_to":"绝对航向", "arc":"圆弧", "stop":"停车"}
+MOTION_FIELDS = {"velocity": ("speed","omega","duration","accel","angular_accel"),
+                 "heading": ("speed","angle","duration","accel","angular_accel"),
+                 "distance": ("distance","speed","accel"), "rotate_by": ("angle","turn_speed","angular_accel"),
+                 "rotate_to": ("angle","turn_speed","angular_accel"), "arc": ("radius","angle","speed","turn_speed","accel","angular_accel"),
+                 "stop": ()}
+MOTION_VALUES = {"speed":200,"omega":0,"duration":2,"accel":500,"angular_accel":180,
+                 "distance":500,"angle":90,"turn_speed":150,"radius":300,"timeout":""}
+MOTION_LABELS = {"speed":"线速度 mm/s","omega":"角速度 °/s","duration":"持续时间 s","accel":"线加速度 mm/s²",
+                 "angular_accel":"角加速度 °/s²","distance":"距离 mm","angle":"角度 °",
+                 "turn_speed":"转速 °/s","radius":"半径 mm","timeout":"超时 s（可留空）"}
+
+
+def validate_motion(test):
+    from motion import validate_actions
+    if type(test["team"]) is not int or test["team"] not in (0, 1):
+        raise ValueError("请选择甲车或乙车")
+    validate_actions(test["actions"])
+
+
+class MotionEditor:
+    def __init__(self, workbench):
+        self.ui = workbench
+        self.win = tk.Toplevel(workbench.root)
+        self.win.title("运动动作测试")
+        self.win.transient(workbench.root)
+        self.win.resizable(True, True)
+        box = ttk.Frame(self.win, padding=12)
+        box.pack(fill="both", expand=True)
+        config = workbench.base.get("motion_test", {})
+        self.actions = copy.deepcopy(config.get("actions", []))
+        self.team = tk.StringVar(value=("甲车","乙车")[config.get("team", 0)])
+        self.mode = tk.StringVar(value="动作序列" if len(self.actions)>1 else "单个动作")
+        self.kind = tk.StringVar(value=ACTION_NAMES["distance"])
+        for row, (label, variable, choices) in enumerate((
+                ("车辆",self.team,("甲车","乙车")), ("执行方式",self.mode,("单个动作","动作序列")),
+                ("动作类型",self.kind,tuple(ACTION_NAMES.values())))):
+            ttk.Label(box,text=label).grid(row=row,column=0,sticky="w")
+            combo = ttk.Combobox(box,textvariable=variable,values=choices,state="readonly")
+            combo.grid(row=row,column=1,sticky="ew",pady=2)
+            if variable is self.kind:
+                combo.bind("<<ComboboxSelected>>",lambda _:self.edit_fields())
+        self.params = ttk.Frame(box)
+        self.params.grid(row=3,column=0,columnspan=2,sticky="ew",pady=5)
+        self.listbox = tk.Listbox(box,height=5,exportselection=False)
+        self.listbox.grid(row=4,column=0,columnspan=2,sticky="nsew")
+        self.listbox.bind("<<ListboxSelect>>", self.select)
+        box.columnconfigure(1,weight=1)
+        box.rowconfigure(4,weight=1)
+        bar = ttk.Frame(box)
+        bar.grid(row=5,column=0,columnspan=2,pady=5,sticky="w")
+        for name,fn in (("加入序列",self.append),("更新选中项",self.replace),("删除选中项",self.remove)):
+            ttk.Button(bar,text=name,command=fn).pack(side="left",padx=2)
+        footer = ttk.Frame(box)
+        footer.grid(row=6,column=0,columnspan=2,sticky="ew",pady=5)
+        ttk.Button(footer,text="应用到方案",command=lambda:self.apply(False)).pack(side="left")
+        ttk.Button(footer,text="启动并录制",command=lambda:self.apply(True)).pack(side="left",padx=5)
+        ttk.Button(footer,text="关闭",command=self.win.destroy).pack(side="right")
+        self.refresh()
+        self.edit_fields(self.actions[0] if self.actions else None)
+
+    def edit_fields(self, action=None):
+        for child in self.params.winfo_children(): child.destroy()
+        if action is not None:
+            self.kind.set(ACTION_NAMES[action["kind"]])
+        kind = self.action_kind()
+        self.values = {}
+        fields = (*MOTION_FIELDS[kind],"timeout") if kind!="stop" else ()
+        self.extra = {k:v for k,v in (action or {}).items() if k not in ("kind", *fields)}
+        for i,key in enumerate(fields):
+            optional = key in ("timeout","duration") or (kind=="heading" and key=="angle")
+            value = action.get(key,"" if optional else MOTION_VALUES[key]) if action else MOTION_VALUES[key]
+            var = tk.StringVar(value=value)
+            self.values[key] = var
+            title = MOTION_LABELS[key]
+            if key=="duration": title += "（留空持续运行）"
+            if kind=="heading" and key=="angle": title += "（留空保持当前航向）"
+            ttk.Label(self.params,text=title).grid(row=i,column=0,sticky="w",pady=2)
+            ttk.Entry(self.params,textvariable=var).grid(row=i,column=1,sticky="ew",padx=6)
+        self.params.columnconfigure(1,weight=1)
+
+    def action_kind(self):
+        return next(k for k,v in ACTION_NAMES.items() if v == self.kind.get())
+
+    def action(self):
+        value = {"kind":self.action_kind(), **self.extra}
+        for key,var in self.values.items():
+            if not var.get().strip() and (key in ("timeout","duration") or
+                                         (value["kind"]=="heading" and key=="angle")): continue
+            try:
+                number = float(var.get())
+                if not math.isfinite(number): raise ValueError
+            except ValueError:
+                raise ValueError(f"请检查{MOTION_LABELS[key]}") from None
+            value[key] = number
+        return value
+
+    def select(self, _):
+        selection = self.listbox.curselection()
+        if selection: self.edit_fields(self.actions[selection[0]])
+
+    def refresh(self):
+        self.listbox.delete(0,"end")
+        for i,action in enumerate(self.actions,1):
+            brief = "  ".join(f"{MOTION_LABELS[k]} {v:g}" for k,v in action.items() if k in MOTION_LABELS)
+            self.listbox.insert("end",f"{i}. {ACTION_NAMES[action['kind']]}  {brief}")
+
+    def append(self):
+        try: self.actions.append(self.action())
+        except ValueError as exc: return messagebox.showerror("动作参数",str(exc),parent=self.win)
+        self.mode.set("动作序列")
+        self.refresh()
+
+    def replace(self):
+        selection = self.listbox.curselection()
+        if selection:
+            try: self.actions[selection[0]] = self.action()
+            except ValueError as exc: return messagebox.showerror("动作参数",str(exc),parent=self.win)
+            self.refresh()
+
+    def remove(self):
+        selection = self.listbox.curselection()
+        if selection:
+            del self.actions[selection[0]]
+            self.refresh()
+
+    def apply(self, launch):
+        try:
+            actions = self.actions if self.mode.get()=="动作序列" else [self.action()]
+            if not actions: raise ValueError("请先加入至少一个动作")
+            test = dict(team=("甲车","乙车").index(self.team.get()),actions=copy.deepcopy(actions))
+            validate_motion(test)
+        except (KeyError,TypeError,ValueError) as exc:
+            return messagebox.showerror("动作参数",str(exc),parent=self.win)
+        self.ui.base["motion_test"] = test
+        self.ui.motion_info.set(f"{self.team.get()} · {len(actions)} 个动作")
+        self.win.destroy()
+        if launch: self.ui.launch(False, motion=True)
+
+
 def validate_profile(o):
     c = o["config"]
+    if "motion_test" in o:
+        validate_motion(o["motion_test"])
+        if not o.get("safety") or not o.get("sensors"):
+            raise ValueError("动作测试需要启用传感器和底盘安全控制的方案")
     if "safety" in o:
         timeout = o["safety"]["command_timeout_s"]
         if not math.isfinite(timeout) or timeout <= 0:
@@ -98,7 +243,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.1 · 传感器与动力学实验台")
+        root.title("光电象棋 V2.3.2 · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -112,7 +257,13 @@ class Workbench:
                                   ("保存方案","F7",self.save),("载入方案","F8",self.load),("回放日志","F9",self.replay)):
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
-        self.populate(settings(CONTROL_REFERENCE))
+        root.bind("<F10>",lambda _:self.motion_editor())
+        self.populate(settings(MOTION_REFERENCE))
+
+    def motion_editor(self):
+        if not self.base.get("safety") or not self.base.get("sensors"):
+            return messagebox.showinfo("动作测试","请载入带传感器和安全控制的实验方案")
+        MotionEditor(self)
 
     def surface(self):
         self.surface_index = (self.surface_index+1)%len(SURFACES)
@@ -165,6 +316,12 @@ class Workbench:
         run = options.get("run",{"seed":42,"seconds":120,"speed_factor":1.0})
         self.base["run"] = dict(run)
         page = self.page("实验与场地")
+        if options.get("safety") and options.get("sensors"):
+            test = options.get("motion_test")
+            summary = f"{'甲乙'[test['team']]}车 · {len(test['actions'])} 个动作" if test else "尚未配置动作"
+            self.motion_info = tk.StringVar(value=summary)
+            ttk.Button(page,text="动作测试 [F10]",command=self.motion_editor).grid(row=0,column=0,sticky="w")
+            ttk.Label(page,textvariable=self.motion_info).grid(row=0,column=1,sticky="w",padx=8)
         if "safety" in options:
             if "speed_integral_limit" in options["config"]:
                 self.field(page,("config","speed_integral_limit"),"轮速误差积分上限 mm",
@@ -250,9 +407,10 @@ class Workbench:
             elif process.returncode: self.note.set(f"实验进程退出，错误码 {process.returncode}。请检查参数和控制器。")
         self.root.after(500,poll)
 
-    def launch(self,manual):
+    def launch(self,manual,motion=False):
         try:
             o = self.collect()
+            if not motion: o.pop("motion_test",None)
             folder = ROOT/"runs"/datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             folder.mkdir(parents=True)
             profile = folder/"profile.json"

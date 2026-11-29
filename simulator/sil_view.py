@@ -10,6 +10,17 @@ def manual_pwm(forward,turn,steering):
     return MotorCommand(clamp(forward-turn*steering,1),clamp(forward+turn*steering,1))
 
 
+def motion_dashboard(status):
+    kind = status.get("action") or "idle"
+    unit = {"velocity":"s","heading":"s","distance":"mm","rotate_by":"deg","rotate_to":"deg","arc":"deg"}.get(kind,"")
+    return [f"Job {status['state']}   Step {int(status.get('index',0))+1}: {kind}",
+            f"Progress {status.get('progress',0):.2f} {unit}",
+            f"Target v {status.get('target_v',0):.1f} mm/s",
+            f"Target yaw rate {status.get('target_omega',0):.1f} deg/s",
+            f"Heading error {status.get('heading_error',0):.1f} deg",
+            f"Reason {status.get('reason') or '-'}"]
+
+
 def watch(sim,advance,speed):
     w = sim.world
     fps = sim.options["fps"]
@@ -23,13 +34,17 @@ def watch(sim,advance,speed):
             version = "2.2 " + w.sensor_config["mode"]
         if sim.supervisors:
             version = "2.3.1"
+        if "motion" in sim.options or sim.options.get("motion_test"):
+            version = "2.3.2"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
-        font = pg.font.Font(None,24)
+        font = pg.font.Font(None,22)
         px,draw = field_view(screen,w.c,pg.font.Font(None,16))
         trails = [deque(maxlen=2000),deque(maxlen=2000)]
         timer = pg.time.Clock()
-        team, credit, paused = 0, 0., False
+        configured = sim.options.get("motion_test")
+        team, credit, paused = configured["team"] if configured else 0, 0., False
+        action_message = ""
         running = True
         target = None
         brake_latched = False
@@ -39,7 +54,10 @@ def watch(sim,advance,speed):
                    ("Manual [F2]",pg.K_F2),("Stop [End]",pg.K_END),
                    ("Slower [F3]",pg.K_F3),("Faster [F4]",pg.K_F4),
                    ("FPS [F5]",pg.K_F5),("Close [Esc]",pg.K_ESCAPE)]
-        controls = [(pg.Rect(875+i%2*149,466+i//2*38,145,33),name,key)
+        if sim.controllers and sim.supervisors:
+            if configured: buttons.append(("Start job [M]",pg.K_m))
+            buttons += [("Cancel job [C]",pg.K_c),("Algorithm [A]",pg.K_a),("Reset [R]",pg.K_r)]
+        controls = [(pg.Rect(875+i%2*149,401+i//2*31,145,28),name,key)
                     for i,(name,key) in enumerate(buttons)]
         while running:
             ms = timer.tick(fps)
@@ -65,6 +83,7 @@ def watch(sim,advance,speed):
                     if event.key == pg.K_TAB:
                         if team in sim.manual: sim.manual[team] = MotorCommand(0,0)
                         team = 1-team
+                        action_message = ""
                         target = None
                     if event.key == pg.K_SPACE: paused = not paused
                     if event.key == pg.K_F3: speed = max(1/60,speed/2)
@@ -73,8 +92,27 @@ def watch(sim,advance,speed):
                         fps = next((f for f in (15,30,60,120) if f > fps),15)
                     if event.key == pg.K_F2 and sim.controllers:
                         target = None
+                        sim.release_motion(team)
                         if team in sim.manual: del sim.manual[team]
                         else: sim.manual[team] = MotorCommand(0,0)
+                    if event.key == pg.K_a and sim.controllers:
+                        sim.release_motion(team)
+                        sim.manual.pop(team,None)
+                        target = None
+                    if event.key == pg.K_c and sim.controllers:
+                        sim.cancel_motion(team)
+                        target = None
+                    if event.key == pg.K_m and sim.controllers and configured:
+                        if team != configured["team"]:
+                            action_message = "Select team " + "AB"[configured["team"]] + " to run this job"
+                        else:
+                            try:
+                                sim.start_motion(team, configured["actions"])
+                                action_message = ""
+                                target = None
+                                brake_latched = False
+                            except ValueError as exc:
+                                action_message = str(exc)
                     if event.key == pg.K_r and sim.controllers and sim.supervisors:
                         sim.reset_fault(team)
                         target = None
@@ -140,18 +178,26 @@ def watch(sim,advance,speed):
                              f"Wall W/E mm   {west:.0f} / {east:.0f}",
                              f"Wall S/N mm   {south:.0f} / {north:.0f}"])
             car = w.cars[team]
-            if hasattr(car,"wheels"):
+            job = sim.motion_status(team)
+            if job:
+                rows = rows[:11] + motion_dashboard(job)
+                age = obs.localization_age_s
+                rows.append(f"Localization {obs.localization_health}  " +
+                            ("--" if age is None else f"{age:.2f} s"))
+            elif hasattr(car,"wheels"):
                 rows += [f"Mass {car.body.mass:.3f} kg   Body {car.body.velocity.length:.1f} mm/s"]
                 for label,attr in (("Current A","current"),("Wheel rad/s","omega"),("Slip m/s","slip"),("Traction N","longitudinal_n")):
                     rows.append(label+"   "+" / ".join(f"{getattr(wheel,attr):.2f}" for wheel in car.wheels))
             for i,row in enumerate(rows):
-                screen.blit(font.render(row,True,(223,232,235)),(880,20+21*i))
+                screen.blit(font.render(row,True,(223,232,235)),(880,12+18*i))
             for rect,name,_ in controls:
                 pg.draw.rect(screen,(57,82,96),rect,border_radius=4)
                 screen.blit(font.render(name,True,(223,232,235)),(rect.x+5,rect.y+6))
             if sim.supervisors:
                 gate = sim.supervisors[team]
                 screen.blit(font.render(f"{gate.state}: {gate.reason}  [R] reset",True,(245,208,138)),(882,595))
+            if action_message:
+                screen.blit(font.render(action_message,True,(245,208,138)),(882,574))
             screen.blit(font.render(f"Steering {steering:.1%}   [ / ]",True,(223,232,235)),(882,616))
             pg.draw.rect(screen,(57,82,96),slider)
             pg.draw.circle(screen,(110,220,180),(slider.left+round(steering*(slider.width-1)),slider.centery),7)
