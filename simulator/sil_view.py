@@ -1,5 +1,8 @@
 """Observer for the V2 experiment runner."""
 from collections import deque
+import math
+import os
+from pathlib import Path
 import pygame as pg
 from field_view import field_view
 from control import navigate, clamp
@@ -21,6 +24,88 @@ def motion_dashboard(status):
             f"Reason {status.get('reason') or '-'}"]
 
 
+def pose_rows(obs, body):
+    fix = obs.wall_fix
+    poses = [("物理真值", (*body.position, body.angle)), ("Nav", obs.navigation_pose),
+             ("里程计", obs.estimated_pose), ("雷达定位", fix.pose if fix else None)]
+    rows = []
+    for label, pose in poses:
+        if pose is None:
+            rows.append((label, "—", "—", "—"))
+        else:
+            x, y, yaw = pose
+            rows.append((label, f"{x:.1f}", f"{y:.1f}", f"{math.degrees(math.remainder(yaw, math.tau)):.1f}"))
+    return rows
+
+
+def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, action_message):
+    world = sim.world
+    obs = world.observation(team)
+    car = world.cars[team]
+    body = car.body
+    job = sim.motion_status(team)
+    left, width = 874, 418
+    ink, muted, accent = (233,240,241), (173,193,202), (124,226,196)
+
+    def line(value, x, y, color=ink, right=False):
+        glyph = font.render(str(value), True, color)
+        screen.blit(glyph, (x - glyph.get_width() if right else x, y))
+
+    def card(top, height):
+        pg.draw.rect(screen, (32,48,59), (left,top,width,height), border_radius=6)
+
+    def table(y, title, headings, rows):
+        card(y, 24 + 20 * len(rows))
+        line(title, left+10, y+2, accent)
+        columns = [left+width-10-79*i for i in reversed(range(len(headings)))]
+        for x, heading in zip(columns, headings):
+            line(heading, x, y+2, muted, True)
+        for i, (name, *values) in enumerate(rows):
+            row_y = y+23+i*20
+            line(name, left+10, row_y)
+            for x, value in zip(columns, values):
+                line(value, x, row_y, right=True)
+
+    card(6, 46)
+    line(f"V{version}   {'甲乙'[team]}车   {mode}   {obs.time:.2f} s", left+10, 8)
+    line(f"比分 {world.match.scores}     {speed:g}×    {fps} FPS" + ("    已暂停" if paused else ""), left+10, 29, muted)
+    table(57, "地图位姿", ("X · mm","Y · mm","航向 · °"), pose_rows(obs, body))
+    age = "—" if obs.localization_age_s is None else f"{obs.localization_age_s:.2f} s"
+    fix = obs.wall_fix
+    line(f"定位 {obs.localization_health}   上次有效 {age}   本帧 {fix.status if fix else '—'}", left+10, 164, muted)
+    velocity = body.velocity_at_local_point((0,0)).dot(body.rotation_vector)
+    wheel_l, wheel_r = world.measured_speed[team]
+    cmd = sim.commands[team]
+    targets = (cmd.left, cmd.right) if isinstance(cmd, WheelSpeed) else None
+    def pair(values):
+        return tuple(f"{v:.1f}" for v in values) if values is not None else ("—","—")
+    table(188, "车体速度", ("前向 mm/s","转向 °/s"), [
+        ("动作目标", *pair((job["target_v"],job["target_omega"]) if job else None)),
+        ("物理真值", *pair((velocity, math.degrees(body.angular_velocity)))),
+        ("编码器 / 陀螺仪", *pair(((wheel_l+wheel_r)/2, math.degrees(obs.gyro_rad_s))))])
+    table(277, "轮速 · mm/s", ("左轮","右轮"), [
+        ("控制目标", *pair(targets)), ("轮缘真值", *pair(car.speed)), ("编码器反馈", *pair((wheel_l,wheel_r)))])
+    table(366, "执行状态", ("左轮","右轮"), [
+        ("PWM", *(f"{v:.3f}" for v in sim.pwm[team])), ("编码器计数", *obs.encoder_counts)])
+    # Keep the auxiliary readouts visible alongside the selected vehicle's main comparisons.
+    if hasattr(car, "wheels"):
+        for i,(label,attr) in enumerate((("电流 A","current"),("滑移 m/s","slip"),("牵引力 N","longitudinal_n"))):
+            line(label,left+10+138*i,434,muted)
+            line(" / ".join(f"{getattr(wheel,attr):.2f}" for wheel in car.wheels),left+10+138*i,453)
+    if fix and fix.pose:
+        line("墙距 西/东/南/北 mm   " + " / ".join(f"{v:.0f}" for v in fix.wall_distances),left+10,478)
+    line(f"质量 {body.mass:.3f} kg",left+10,501,muted)
+    if sim.supervisors:
+        gate = sim.supervisors[team]
+        line(f"安全 {gate.state}  {gate.reason or ''}",left+138,501)
+    if job:
+        details = motion_dashboard(job)
+        line(details[0] + "    " + details[1],left+10,525)
+        line(details[4] + "    " + details[5],left+10,546)
+    if action_message:
+        line(action_message,24,650,accent)
+
+
 def watch(sim,advance,speed):
     w = sim.world
     fps = sim.options["fps"]
@@ -28,7 +113,7 @@ def watch(sim,advance,speed):
         raise ValueError("display.fps must be a positive integer")
     pg.init()
     try:
-        screen = pg.display.set_mode((1180,680))
+        screen = pg.display.set_mode((1300,704))
         version = "2.1" if w.vehicles else "2.0"
         if w.sensor_config is not None:
             version = "2.2 " + w.sensor_config["mode"]
@@ -38,7 +123,9 @@ def watch(sim,advance,speed):
             version = "2.3.2"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
-        font = pg.font.Font(None,22)
+        windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
+        font = (pg.font.Font(str(windows_font), 15) if windows_font.is_file()
+                else pg.font.SysFont("notosanscjksc,wenquanyizenhei", 15))
         px,draw = field_view(screen,w.c,pg.font.Font(None,16))
         trails = [deque(maxlen=2000),deque(maxlen=2000)]
         timer = pg.time.Clock()
@@ -49,15 +136,15 @@ def watch(sim,advance,speed):
         target = None
         brake_latched = False
         steering = 1.
-        slider = pg.Rect(883,640,278,16)
-        buttons = [("Pause [Space]",pg.K_SPACE),("Team [Tab]",pg.K_TAB),
-                   ("Manual [F2]",pg.K_F2),("Stop [End]",pg.K_END),
-                   ("Slower [F3]",pg.K_F3),("Faster [F4]",pg.K_F4),
-                   ("FPS [F5]",pg.K_F5),("Close [Esc]",pg.K_ESCAPE)]
+        slider = pg.Rect(884,681,394,12)
+        buttons = [("暂停 [Space]",pg.K_SPACE),("切换车辆 [Tab]",pg.K_TAB),
+                   ("手动驾驶 [F2]",pg.K_F2),("紧急停车 [End]",pg.K_END),
+                   ("减慢 [F3]",pg.K_F3),("加快 [F4]",pg.K_F4),
+                   ("帧率 [F5]",pg.K_F5),("关闭 [Esc]",pg.K_ESCAPE)]
         if sim.controllers and sim.supervisors:
-            if configured: buttons.append(("Start job [M]",pg.K_m))
-            buttons += [("Cancel job [C]",pg.K_c),("Algorithm [A]",pg.K_a),("Reset [R]",pg.K_r)]
-        controls = [(pg.Rect(875+i%2*149,401+i//2*31,145,28),name,key)
+            if configured: buttons.append(("执行动作 [M]",pg.K_m))
+            buttons += [("取消动作 [C]",pg.K_c),("算法驾驶 [A]",pg.K_a),("故障复位 [R]",pg.K_r)]
+        controls = [(pg.Rect(874+i%3*140,570+i//3*23,136,21),name,key)
                     for i,(name,key) in enumerate(buttons)]
         while running:
             ms = timer.tick(fps)
@@ -155,50 +242,14 @@ def watch(sim,advance,speed):
                         path.append(px(*car.body.position))
             screen.fill((20,31,40))
             draw(w,team,trails,target)
-            obs = w.observation(team)
-            x,y,h = obs.estimated_pose
-            nx,ny,nh = obs.navigation_pose
-            mode = "Manual" if team in sim.manual else ("Algorithm" if sim.controllers else "Replay")
-            rows = [f"V{version}  {mode}",f"Team {'AB'[team]}    {obs.time:.3f} s",
-                    f"Estimated xy  {x:.1f}, {y:.1f}",f"Estimated yaw  {h:.3f} rad",
-                    f"Nav xy mm  {nx:.1f}, {ny:.1f}",f"Nav yaw  {nh:.3f} rad",
-                    f"PWM   {sim.pwm[team][0]:.3f}, {sim.pwm[team][1]:.3f}",
-                    f"Encoders   {obs.encoder_counts}",f"Gyro   {obs.gyro_rad_s:.3f} rad/s",
-                    f"Score   {w.match.scores}",f"{speed:g}x    {fps} FPS",
-                    "Arrows: drive   Click: target"]
-            fix = obs.wall_fix
-            if fix is None:
-                rows.append("Lidar: no sample")
-            elif fix.pose is None:
-                rows.append(f"Lidar: {fix.status}")
-            else:
-                lx, ly, yaw = fix.pose
-                west, east, south, north = fix.wall_distances
-                rows.extend([f"Lidar xy mm   {lx:.0f}, {ly:.0f}", f"Lidar yaw   {yaw:.3f} rad",
-                             f"Wall W/E mm   {west:.0f} / {east:.0f}",
-                             f"Wall S/N mm   {south:.0f} / {north:.0f}"])
-            car = w.cars[team]
-            job = sim.motion_status(team)
-            if job:
-                rows = rows[:11] + motion_dashboard(job)
-                age = obs.localization_age_s
-                rows.append(f"Localization {obs.localization_health}  " +
-                            ("--" if age is None else f"{age:.2f} s"))
-            elif hasattr(car,"wheels"):
-                rows += [f"Mass {car.body.mass:.3f} kg   Body {car.body.velocity.length:.1f} mm/s"]
-                for label,attr in (("Current A","current"),("Wheel rad/s","omega"),("Slip m/s","slip"),("Traction N","longitudinal_n")):
-                    rows.append(label+"   "+" / ".join(f"{getattr(wheel,attr):.2f}" for wheel in car.wheels))
-            for i,row in enumerate(rows):
-                screen.blit(font.render(row,True,(223,232,235)),(880,12+18*i))
+            mode = "手动" if team in sim.manual else ("算法" if sim.controllers else "回放")
+            draw_sidebar(screen,font,sim,team,version,mode,speed,fps,paused,action_message)
             for rect,name,_ in controls:
                 pg.draw.rect(screen,(57,82,96),rect,border_radius=4)
-                screen.blit(font.render(name,True,(223,232,235)),(rect.x+5,rect.y+6))
-            if sim.supervisors:
-                gate = sim.supervisors[team]
-                screen.blit(font.render(f"{gate.state}: {gate.reason}  [R] reset",True,(245,208,138)),(882,595))
-            if action_message:
-                screen.blit(font.render(action_message,True,(245,208,138)),(882,574))
-            screen.blit(font.render(f"Steering {steering:.1%}   [ / ]",True,(223,232,235)),(882,616))
+                glyph = font.render(name,True,(223,232,235))
+                screen.blit(glyph,glyph.get_rect(center=rect.center))
+            screen.blit(font.render("方向键驾驶   点击场地设置目标",True,(173,193,202)),(24,14))
+            screen.blit(font.render(f"转向幅度 {steering:.0%}   [ / ]",True,(223,232,235)),(882,660))
             pg.draw.rect(screen,(57,82,96),slider)
             pg.draw.circle(screen,(110,220,180),(slider.left+round(steering*(slider.width-1)),slider.centery),7)
             pg.display.flip()

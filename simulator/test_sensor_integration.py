@@ -69,11 +69,14 @@ class SensorIntegrationTests(unittest.TestCase):
 
         with patch.object(pg.font, "Font", RecordingFont):
             watch(sim, lambda: False, speed=16)
-        x, y, h = obs.estimated_pose
-        self.assertIn(f"Estimated xy  {x:.1f}, {y:.1f}", rendered)
-        self.assertIn(f"Estimated yaw  {h:.3f} rad", rendered)
-        nx, ny, _ = obs.navigation_pose
-        self.assertIn(f"Nav xy mm  {nx:.1f}, {ny:.1f}", rendered)
+        body = sim.world.cars[0].body
+        for label, (x, y, h) in (
+            ("物理真值", (*body.position, body.angle)), ("Nav", obs.navigation_pose),
+            ("里程计", obs.estimated_pose), ("雷达定位", obs.wall_fix.pose),
+        ):
+            start = rendered.index(label) + 1
+            self.assertEqual(rendered[start:start+3],
+                             [f"{x:.1f}", f"{y:.1f}", f"{math.degrees(math.remainder(h, math.tau)):.1f}"])
 
     def test_click_navigation_after_wall_slip(self):
         options = settings(SENSOR_REFERENCE)
