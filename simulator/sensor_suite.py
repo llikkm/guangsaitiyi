@@ -70,7 +70,7 @@ class SensorSuite:
         mount = (lidar["lidar_mount_x_mm"], lidar["lidar_mount_y_mm"],
                  math.radians(lidar["lidar_mount_yaw_deg"]))
         self.tracker = WallTracker(RectangleLocator(world.c["width"], world.c["height"], mount))
-        self.recovery = Recovery(self.tracker) if lidar.get('recovery') else None
+        self.recovery = Recovery(self.tracker, lidar.get('bridge_center', False)) if lidar.get('recovery') else None
         self.mount = mount
         enc = options["encoder"]
         if any(not math.isfinite(v) or v < 0 for v in enc.values()):
@@ -114,6 +114,7 @@ class SensorSuite:
         estimate = world.estimates[index]
         estimate.update(world.counts[index], world.gyros[index], dt)
         self.history.append((now, estimate.pose))
+        frame = self.lidar.update(world, car, now)
         if self.recovery:
             imu, enc = self.imu_sample, self.encoder
             fresh = (imu and enc and now-imu.time <= 3/c["imu_hz"]
@@ -121,10 +122,11 @@ class SensorSuite:
             self.recovery.observe(now, world.measured_speed[index], world.gyros[index],
                                   bool(imu and any(imu.gyro_saturated)), fresh, dt)
             anchor = self.tracker.anchor
-            if (anchor and self.scan and self.recovery.started is None and
+            # A frame due between physics ticks is delivered on the next tick.
+            missing = frame is None or not self.recovery.bridge_center
+            if (missing and anchor and self.scan and self.recovery.started is None and
                     now-self.scan.time > self.lidar.latency + 3*self.lidar.period):
                 self.recovery.request(now, "lidar_timeout")
-        frame = self.lidar.update(world, car, now)
         if frame is None:
             return
         self.scan = ScanSample(frame.time, frame.available_time, frame.beams, frame.times)

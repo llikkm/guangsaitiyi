@@ -76,6 +76,51 @@ class RecoveryTests(unittest.TestCase):
             later=ScanSample(1.8,1.9,(),(1.7,1.8))
             self.assertEqual(r.update(later,(),(0,0,0)).status,'waiting_still')
 
+    def test_moving_center_crossing_recovers_without_stopping(self):
+        options = settings(RECOVERY_REFERENCE)
+        options["scene"] = dict(poses=[[1050,1000,0],[2800,1800,0]], pieces=[])
+        sim = Simulation(options)
+        w = sim.world
+        r = w.suites[0].recovery
+        states = set()
+        for _ in range(360):
+            w.step(((.75,.75),(0.,0.)))
+            states.add(r.state)
+        self.assertIn("crossing_center", states)
+        self.assertNotIn("waiting_still", states)
+        self.assertEqual(r.state,"tracking")
+        self.assertLess(math.dist(w.observation(0).navigation_pose[:2],w.cars[0].body.position),15)
+
+    def test_center_exit_requires_distinct_scans_and_trusted_prediction(self):
+        tracker = WallTracker(RectangleLocator(3000,2000))
+        odom = (1200,1000,0)
+        good = WallFix(0,odom,None,1.,0.,"ok")
+        tracker.anchor = good,odom
+        r = Recovery(tracker,True)
+        r.state = "crossing_center"
+        with patch.object(tracker.locator,"locate",return_value=good):
+            for stamp in (.1,.1):
+                self.assertIsNone(r.track_center_exit((),stamp,odom).pose)
+        mirror = WallFix(.2,(1800,1000,math.pi),None,1.,0.,"ok")
+        with patch.object(tracker.locator,"locate",return_value=mirror):
+            self.assertEqual(r.track_center_exit((),.2,odom).status,"center_exit_mismatch")
+        self.assertEqual(r.state,"waiting_still")
+        self.assertEqual(tracker.anchor,(good,odom))
+
+    def test_arriving_frame_wins_over_timeout_on_same_physics_tick(self):
+        options = settings(RECOVERY_REFERENCE)
+        options["sensors"]["mode"] = "Stress"
+        options["sensors"]["lidar"].update(lidar_model="dense")
+        sim = Simulation(options)
+        world = sim.world
+        suite = world.suites[0]
+        for _ in range(world.c["rate"]):
+            suite.lidar.frame_loss = float(suite.lidar.frame_index in (3,4))
+            world.step(((0,0),(0,0)))
+            self.assertIsNone(suite.recovery.started)
+        self.assertEqual(suite.recovery.state, "tracking")
+        self.assertEqual(suite.recovery.count, 0)
+
     def test_blackout_and_center(self):
         blackout=run('occlusion',17,True)
         self.assertLess(blackout['recovery_after_release_s'],1)

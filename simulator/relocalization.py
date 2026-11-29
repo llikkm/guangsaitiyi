@@ -4,7 +4,9 @@ from wall_localization import WallFix
 
 
 class Recovery:
-    def __init__(self, tracker):
+    def __init__(self, tracker, bridge_center=False):
+        self.bridge_center = bridge_center
+        self.exit_stamp = None
         self.tracker = tracker
         self.state = "initializing"
         self.reason = self.detail = ""
@@ -16,12 +18,15 @@ class Recovery:
         if self.started is None:
             self.started, self.reason = now, reason
             self.quiet = None
+        self.exit_stamp = None
         self.state = "waiting_still"
         self.confirmations = 0
         self.candidate = None
 
     def observe(self, now, speeds, gyro, clipped, fresh, dt):
         self.travel += abs(sum(speeds)/2)*dt
+        if self.bridge_center and self.state == "crossing_center" and not fresh:
+            self.request(now, "stale_motion_feedback")
         if clipped:
             self.request(now, "gyro_saturated")
         if fresh and not clipped and max(map(abs,speeds)) < 12 and abs(gyro) < math.radians(4):
@@ -36,10 +41,43 @@ class Recovery:
         return dict(state=self.state, reason=self.reason, detail=self.detail, count=self.count,
                     elapsed_s=now-self.started if self.started is not None else self.duration)
 
+    def track_center_exit(self, beams, time, odom):
+        anchor = self.tracker.anchor
+        age = time - anchor[0].time
+        if not 0 < age <= 1.25:
+            self.request(time, "center_timeout")
+            return WallFix(time, None, None, 0., None, "center_timeout")
+
+        prior = self.tracker.predict(anchor, odom)
+        fix = self.tracker.locator.locate(beams, time, prior)
+        if fix.status == "ambiguous_heading":
+            self.exit_stamp = None
+            return fix
+        if (not fix.pose or math.dist(prior[:2], fix.pose[:2]) >= 80 or
+                abs(math.remainder(prior[2]-fix.pose[2], math.tau)) >= math.radians(6)):
+            self.request(time, "center_exit_mismatch")
+            return WallFix(time, None, None, fix.support, fix.rms_mm, "center_exit_mismatch")
+
+        # Two distinct scans must agree with short-term odometry after leaving the centre.
+        if self.exit_stamp is None or time <= self.exit_stamp:
+            if self.exit_stamp is None:
+                self.exit_stamp = time
+            return WallFix(time, None, None, fix.support, fix.rms_mm, "verifying_exit")
+        self.tracker.anchor = fix, odom
+        self.tracker.pending = None
+        self.exit_stamp = None
+        return fix
+
     def update(self, frame, compensated, odom):
         time = frame.time
         if self.started is None:
-            fix = self.tracker.update(compensated, time, odom)
+            if self.state == "crossing_center":
+                fix = self.track_center_exit(compensated, time, odom)
+                self.detail = fix.status
+                if fix.pose is None:
+                    return fix
+            else:
+                fix = self.tracker.update(compensated, time, odom)
             if fix.pose:
                 if self.misses:
                     self.detail = fix.status
@@ -49,7 +87,10 @@ class Recovery:
             else:
                 self.detail = fix.status
                 self.misses += 1
-                if self.tracker.anchor and self.misses >= 2:
+                if self.bridge_center and self.tracker.anchor and fix.status == "ambiguous_heading":
+                    self.state = "crossing_center"
+                    self.exit_stamp = None
+                elif self.tracker.anchor and self.misses >= 2:
                     self.request(time, fix.status)
             return fix
 

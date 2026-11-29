@@ -330,6 +330,8 @@ def pack(cmd):
 class Simulation:
     def __init__(self, options, seed=42, replay=False):
         self.options = copy.deepcopy(options)
+        if not replay and options.get("sensors", {}).get("lidar", {}).get("recovery"):
+            self.options["sensors"]["lidar"].setdefault("bridge_center", True)
         vehicles = None
         if "dynamics" in options:
             if not replay:

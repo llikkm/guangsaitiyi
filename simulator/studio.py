@@ -347,6 +347,8 @@ class Workbench:
                 ttk.Label(page,text=title).grid(row=page.grid_size()[1],column=0,sticky="w",pady=8)
                 variables = {}
                 for key,value in sensors[group].items():
+                    if key == "bridge_center":
+                        continue
                     variables[key] = self.field(page,("sensors",group,key),key,value,
                                                 key not in ("lidar_model", "motion_compensation","recovery"))
                 if group == "imu":
