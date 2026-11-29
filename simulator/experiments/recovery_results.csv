@@ -1,0 +1,26 @@
+case,seed,enabled,compensation,clipped_ticks,parked_odom_error_deg,rotation_deg,parked_frames,recovery_mm,recovery_deg,recovery_after_release_s,final_mm,final_deg,wrong_fixes
+spin,17,False,odometry,204,46.44,590.4,{'no_convergence': 14},,,,,,0
+spin,17,True,odometry,204,46.44,590.4,"{'waiting_still': 1, 'verifying': 2, 'ok': 11}",0.18137959491117545,0.0027571255826350106,0.775,0.046282884438123874,0.002122223979030843,0
+multi,17,False,odometry,485,71.19,1418.0,"{'no_convergence': 11, 'poor_match': 3}",,,,,,0
+multi,17,True,odometry,485,71.19,1418.0,"{'waiting_still': 1, 'verifying': 2, 'ok': 11}",0.09857199032348735,0.00690884115660176,0.77,0.059254992255721374,0.009145588918123188,0
+occlusion,17,True,odometry,0,0.79,0.0,{'ok': 14},0.25911341946939187,0.007445283334336126,0.28,0.08484500985644228,0.009921806089041285,0
+wall,17,True,odometry,0,0.79,0.0,{'ok': 14},0.13855465722215934,0.024375480344921773,0.48,0.06829880534819134,0.00037302749963890523,0
+center,17,True,odometry,0,0.79,0.0,{'no_trusted_anchor': 14},,,,,,0
+approach_center,17,True,odometry,0,0.79,0.0,{'ambiguous_heading': 14},,,,,,0
+spin,42,False,odometry,204,46.44,590.4,"{'no_convergence': 13, 'poor_match': 1}",,,,,,0
+spin,42,True,odometry,204,46.44,590.4,"{'waiting_still': 1, 'verifying': 2, 'ok': 11}",0.34074894617441326,0.00020294365625870306,0.775,0.24740587191313335,0.005543517873850834,0
+multi,42,False,odometry,485,71.19,1418.0,"{'no_convergence': 9, 'poor_match': 5}",,,,,,0
+multi,42,True,odometry,485,71.19,1418.0,"{'waiting_still': 1, 'verifying': 2, 'ok': 11}",0.3532657723440567,0.0011448367613369748,0.77,0.31820209852052667,0.0008696800140419236,0
+occlusion,42,True,odometry,0,0.79,0.0,{'ok': 14},0.18271685954652367,0.009062179857404698,0.28,0.09618097138642825,0.007486760955102919,0
+wall,42,True,odometry,0,0.79,0.0,{'ok': 14},0.19280520939618567,0.018221715036765576,0.48,0.19682604388501027,0.0011542123710523871,0
+center,42,True,odometry,0,0.79,0.0,{'no_trusted_anchor': 14},,,,,,0
+approach_center,42,True,odometry,0,0.79,0.0,{'ambiguous_heading': 14},,,,,,0
+spin,73,False,odometry,204,46.44,590.4,"{'no_convergence': 9, 'poor_match': 5}",,,,,,0
+spin,73,True,odometry,204,46.44,590.4,"{'waiting_still': 1, 'verifying': 2, 'ok': 11}",0.2941553302364508,0.003002516104702528,0.775,0.13221268310493914,0.006754798761539827,0
+multi,73,False,odometry,485,71.19,1418.0,{'no_convergence': 14},,,,,,0
+multi,73,True,odometry,485,71.19,1418.0,"{'waiting_still': 1, 'verifying': 2, 'ok': 11}",0.2715908340808539,0.0013235373804782408,0.77,0.15112310951721478,0.013777286921346912,0
+occlusion,73,True,odometry,0,0.79,0.0,{'ok': 14},0.21174585387228395,0.020062996519127463,0.28,0.2842974517516409,0.006004577628161455,0
+wall,73,True,odometry,0,0.8,0.0,{'ok': 14},0.4006079057738949,0.03263624127735975,0.48,0.4637388473543751,0.006319501499906248,0
+center,73,True,odometry,0,0.79,0.0,{'no_trusted_anchor': 14},,,,,,0
+approach_center,73,True,odometry,0,0.79,0.0,{'ambiguous_heading': 14},,,,,,0
+spin,42,False,off,204,46.44,590.4,"{'no_convergence': 10, 'poor_match': 4}",,,,,,0

@@ -1,6 +1,8 @@
 # 光电象棋智能车
 
-当前版本为 **V2.3.2**。在工作台按 F10 可验证定距、连续多圈转向、圆弧及动作序列。 [操作手册](simulator/V2.3.2手册.md) · [75 组运动实验](simulator/experiments/motion_results.md)
+当前版本为 **V2.3.3a**。高速旋转导致定位失锁后可停稳重新定位，驾驶窗口按 L 手动触发。[使用说明与定量验证](simulator/V2.3.3a手册.md)
+
+V2.3.2。在工作台按 F10 可验证定距、连续多圈转向、圆弧及动作序列。 [操作手册](simulator/V2.3.2手册.md) · [75 组运动实验](simulator/experiments/motion_results.md)
 
 V2.3.1。控制指令按仿真时钟到期，急停后由操作者复位。工作台和命令行均可运行新版本。[操作手册](simulator/V2.3.1手册.md) · [实测与仿真实验记录](simulator/TESTING.md)
 

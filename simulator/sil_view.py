@@ -102,8 +102,13 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
         details = motion_dashboard(job)
         line(details[0] + "    " + details[1],left+10,525)
         line(details[4] + "    " + details[5],left+10,546)
+    if obs.recovery_status:
+        data = obs.recovery_status
+        seconds = data['elapsed_s']
+        timing = '—' if seconds is None else f'{seconds:.2f} s'
+        line(f"定位恢复  {data['state']}   {data['count']} 次   {timing}   {data['reason']}   {data['detail']}",24,655)
     if action_message:
-        line(action_message,24,650,accent)
+        line(action_message,24,679,accent)
 
 
 def watch(sim,advance,speed):
@@ -121,6 +126,9 @@ def watch(sim,advance,speed):
             version = "2.3.1"
         if "motion" in sim.options or sim.options.get("motion_test"):
             version = "2.3.2"
+        recovery_enabled = bool(w.sensor_config and w.suites[0].recovery)
+        if recovery_enabled:
+            version = '2.3.3a'
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
@@ -144,7 +152,9 @@ def watch(sim,advance,speed):
         if sim.controllers and sim.supervisors:
             if configured: buttons.append(("执行动作 [M]",pg.K_m))
             buttons += [("取消动作 [C]",pg.K_c),("算法驾驶 [A]",pg.K_a),("故障复位 [R]",pg.K_r)]
-        controls = [(pg.Rect(874+i%3*140,570+i//3*23,136,21),name,key)
+        if recovery_enabled and sim.controllers:
+            buttons.append(('重新定位 [L]',pg.K_l))
+        controls = [(pg.Rect(874+i%4*105,570+i//4*23,102,21),name,key)
                     for i,(name,key) in enumerate(buttons)]
         while running:
             ms = timer.tick(fps)
@@ -164,6 +174,8 @@ def watch(sim,advance,speed):
                         if 0 <= x <= w.c["width"] and 0 <= y <= w.c["height"]:
                             target = (x,y)
                 if event.type == pg.KEYDOWN:
+                    if event.key == pg.K_l and recovery_enabled and sim.controllers:
+                        sim.relocalize_requests.add(team)
                     if event.key == pg.K_ESCAPE: return
                     if event.key == pg.K_LEFTBRACKET: steering = max(0.,steering-.05)
                     if event.key == pg.K_RIGHTBRACKET: steering = min(1.,steering+.05)

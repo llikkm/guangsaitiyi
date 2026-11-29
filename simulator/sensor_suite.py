@@ -4,6 +4,7 @@ from bisect import bisect_right
 import math
 import random
 
+from relocalization import Recovery
 from encoder_sensor import EncoderSample
 from imu_sensor import GYRO_SENSITIVITY, ImuSensor, imu_defaults
 from lidar_sensor import LidarSensor, lidar_defaults
@@ -69,6 +70,7 @@ class SensorSuite:
         mount = (lidar["lidar_mount_x_mm"], lidar["lidar_mount_y_mm"],
                  math.radians(lidar["lidar_mount_yaw_deg"]))
         self.tracker = WallTracker(RectangleLocator(world.c["width"], world.c["height"], mount))
+        self.recovery = Recovery(self.tracker) if lidar.get('recovery') else None
         self.mount = mount
         enc = options["encoder"]
         if any(not math.isfinite(v) or v < 0 for v in enc.values()):
@@ -112,6 +114,16 @@ class SensorSuite:
         estimate = world.estimates[index]
         estimate.update(world.counts[index], world.gyros[index], dt)
         self.history.append((now, estimate.pose))
+        if self.recovery:
+            imu, enc = self.imu_sample, self.encoder
+            fresh = (imu and enc and now-imu.time <= 3/c["imu_hz"]
+                     and now-enc.time <= 3/c["encoder_hz"])
+            self.recovery.observe(now, world.measured_speed[index], world.gyros[index],
+                                  bool(imu and any(imu.gyro_saturated)), fresh, dt)
+            anchor = self.tracker.anchor
+            if (anchor and self.scan and self.recovery.started is None and
+                    now-self.scan.time > self.lidar.latency + 3*self.lidar.period):
+                self.recovery.request(now, "lidar_timeout")
         frame = self.lidar.update(world, car, now)
         if frame is None:
             return
@@ -121,8 +133,9 @@ class SensorSuite:
         history = list(self.history)
         stamps = [time for time, _ in history]
         prior = pose_at(history, stamps, frame.time)
-        beams = deskew(frame, history, stamps, prior, self.mount) if self.deskew else frame.beams
-        world.wall_fixes[index] = self.tracker.update(beams, frame.time, prior)
+        beams = deskew(frame, history, stamps, prior, self.mount) if self.deskew and not (self.recovery and self.recovery.started is not None) else frame.beams
+        world.wall_fixes[index] = (self.recovery.update(self.scan, beams, prior) if self.recovery
+                                  else self.tracker.update(beams, frame.time, prior))
         world.scans[index] = frame.beams
         world.scan_poses[index] = frame.pose
         world.scan_tick = tick

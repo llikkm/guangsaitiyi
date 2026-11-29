@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import MOTION_REFERENCE, Plant, settings
+from sil_core import RECOVERY_REFERENCE, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -57,7 +57,8 @@ LABELS.update({
     "gyro_range_dps":"陀螺量程 ±°/s", "accel_range_g":"加速度量程 ±g",
     "dps_per_count":"陀螺量化步长 (°/s)/计数", "g_per_count":"加速度量化步长 g/计数",
     "gyro_scale":"三轴陀螺比例系数", "accel_scale":"三轴加速度比例系数"})
-CHOICES = {"mode":("Ideal","Nominal","Stress"),"lidar_model":("fast","dense"),"zero_mode":("brake","coast"),"bumper":("flat","u","custom"),"spec_mode":("constants","rated")}
+LABELS['recovery'] = '启用停稳重新定位'
+CHOICES = {'recovery':('true','false'),"mode":("Ideal","Nominal","Stress"),"lidar_model":("fast","dense"),"zero_mode":("brake","coast"),"bumper":("flat","u","custom"),"spec_mode":("constants","rated")}
 CHOICES.update(gyro_range_dps=tuple(GYRO_SENSITIVITY), motion_compensation=("odometry", "off"))
 LABELS["motion_compensation"] = "密扫逐束运动补偿"
 SURFACES = (("普通",0.72,0.105,0.012),("低附着",0.08,0.05,0.008),("粗糙",0.9,0.35,0.025))
@@ -243,7 +244,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.2 · 运动控制实验台")
+        root.title("光电象棋 V2.3.3a · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -258,7 +259,7 @@ class Workbench:
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
         root.bind("<F10>",lambda _:self.motion_editor())
-        self.populate(settings(MOTION_REFERENCE))
+        self.populate(settings(RECOVERY_REFERENCE))
 
     def motion_editor(self):
         if not self.base.get("safety") or not self.base.get("sensors"):
@@ -311,6 +312,7 @@ class Workbench:
         self.base = copy.deepcopy(options)
         if "sensors" in self.base:
             self.base["sensors"]["lidar"].setdefault("motion_compensation", "off")
+            self.base["sensors"]["lidar"].setdefault("recovery", False)
         self.fields = []
         self.surface_index = 0
         run = options.get("run",{"seed":42,"seconds":120,"speed_factor":1.0})
@@ -346,7 +348,7 @@ class Workbench:
                 variables = {}
                 for key,value in sensors[group].items():
                     variables[key] = self.field(page,("sensors",group,key),key,value,
-                                                key not in ("lidar_model", "motion_compensation"))
+                                                key not in ("lidar_model", "motion_compensation","recovery"))
                 if group == "imu":
                     scale, step = variables["gyro_range_dps"], variables["dps_per_count"]
                     scale.trace_add("write", lambda *_: step.set(GYRO_SENSITIVITY[float(scale.get())]))
@@ -367,6 +369,7 @@ class Workbench:
             try:
                 text = var.get()
                 if isinstance(base,(list,tuple,dict)): value = json.loads(text)
+                elif isinstance(base,bool): value = json.loads(text.lower())
                 elif isinstance(base,str): value = text
                 elif path[0] == "sensors" and type(base) is int: value = int(text)
                 elif path[-1] in ("seed","rate","fps","counts","rays"): value = int(text)

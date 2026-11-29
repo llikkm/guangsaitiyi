@@ -23,6 +23,8 @@ def sample(w, commands):
                             localization_age_s=obs.localization_age_s, localization_health=obs.localization_health,
                             imu_health=asdict(obs.imu_health), encoder_health=asdict(obs.encoder_health),
                             lidar_health=asdict(obs.lidar_health))
+            if obs.recovery_status:
+                cars[-1]['recovery'] = obs.recovery_status
             scan = obs.lidar_sample
             cars[-1].update(navigation_pose=obs.navigation_pose,
                             scan_tick=w.suites[i].delivery_tick,

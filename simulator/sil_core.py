@@ -21,6 +21,7 @@ REFERENCE = Path(__file__).with_name("v2.toml")
 DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
+RECOVERY_REFERENCE = REFERENCE.with_name('v233a.toml')
 MOTION_REFERENCE = REFERENCE.with_name("v232.toml")
 TASKS = ("motor_hz", "pid_hz", "encoder_hz", "imu_hz", "control_hz",
          "navigation_hz", "scan_rate")
@@ -280,6 +281,8 @@ class Plant(World):
             fix = self.wall_fixes[i]
             health = ("uninitialized" if not anchor else "stale" if age > lidar_limit else
                       "degraded" if fix is None or fix.pose is None else "fresh")
+            if suite.recovery and suite.recovery.started is not None:
+                health = "stale" if health == "stale" else "degraded"
             return Observation(self.elapsed/rate, tuple(self.estimates[i].pose), self.scans[i],
                                scan.time if scan else 0., self.gyros[i], imu.time if imu else 0.,
                                self.counts[i], encoder.time if encoder else 0., self.wall_fixes[i],
@@ -290,7 +293,8 @@ class Plant(World):
                                sample_health(now, imu.time if imu else None, 3/self.c["imu_hz"],
                                              bool(imu and imu.saturated)),
                                sample_health(now, encoder.time if encoder else None, 3/self.c["encoder_hz"]),
-                               sample_health(now, scan.time if scan else None, lidar_limit))
+                               sample_health(now, scan.time if scan else None, lidar_limit),
+                               suite.recovery.status(now) if suite.recovery else None)
         anchor = self.wall_trackers[i].anchor
         last_fix = anchor[0].time if anchor else None
         age = self.elapsed/rate - last_fix if anchor else None
@@ -338,6 +342,7 @@ class Simulation:
         self.supervisors = ([SafetySupervisor(options["safety"]["command_timeout_s"]) for _ in range(2)]
                             if "safety" in options else [])
         self.manual = ManualInputs(lambda: self.world.elapsed / self.world.c["rate"])
+        self.relocalize_requests = set()
         self.pending_safety = [[], []]
         self.last_manual_stamp = [None, None]
         self.controllers = []
@@ -479,6 +484,10 @@ class Simulation:
         if w.match.result:
             raise ValueError("Match has finished")
         now = tick / c["rate"]
+        requests = sorted(self.relocalize_requests) if recorded is None else recorded.get("relocalize", [])
+        self.relocalize_requests.clear()
+        for team in requests:
+            w.suites[team].recovery.request(now, "operator")
         safety_inputs = self.pending_safety
         self.pending_safety = [[], []]
         safety_events = [[], []]
@@ -548,6 +557,8 @@ class Simulation:
                     job.cancel(self.supervisors[i].reason)
             row.update(motion_status=[self.motion_status(i) for i in range(2)], motion_events=self.motion_events)
         self.motion_events = []
+        if requests:
+            row['relocalize'] = requests
         if recorded is not None and row != recorded:
             raise ValueError(f"Replay diverged at tick {tick}")
         old_round = w.match.round

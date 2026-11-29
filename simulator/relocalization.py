@@ -1,0 +1,142 @@
+"""Stationary local relocalization using scan geometry and a previous trusted position."""
+import math
+from wall_localization import WallFix
+
+
+class Recovery:
+    def __init__(self, tracker):
+        self.tracker = tracker
+        self.state = "initializing"
+        self.reason = self.detail = ""
+        self.count = self.misses = self.confirmations = 0
+        self.started = self.quiet = self.duration = self.candidate = None
+        self.travel = 0.
+
+    def request(self, now, reason):
+        if self.started is None:
+            self.started, self.reason = now, reason
+            self.quiet = None
+        self.state = "waiting_still"
+        self.confirmations = 0
+        self.candidate = None
+
+    def observe(self, now, speeds, gyro, clipped, fresh, dt):
+        self.travel += abs(sum(speeds)/2)*dt
+        if clipped:
+            self.request(now, "gyro_saturated")
+        if fresh and not clipped and max(map(abs,speeds)) < 12 and abs(gyro) < math.radians(4):
+            if self.quiet is None:
+                self.quiet = now
+        else:
+            self.quiet = None
+            if self.started is not None:
+                self.request(now, self.reason)
+
+    def status(self, now):
+        return dict(state=self.state, reason=self.reason, detail=self.detail, count=self.count,
+                    elapsed_s=now-self.started if self.started is not None else self.duration)
+
+    def update(self, frame, compensated, odom):
+        time = frame.time
+        if self.started is None:
+            fix = self.tracker.update(compensated, time, odom)
+            if fix.pose:
+                if self.misses:
+                    self.detail = fix.status
+                self.misses = 0
+                self.travel = 0.
+                self.state = "tracking"
+            else:
+                self.detail = fix.status
+                self.misses += 1
+                if self.tracker.anchor and self.misses >= 2:
+                    self.request(time, fix.status)
+            return fix
+
+        def reject(detail):
+            self.detail = detail
+            self.confirmations = 0
+            self.candidate = None
+            return WallFix(time,None,None,0.,None,detail)
+
+        if self.quiet is None or frame.times[0] < max(self.started,self.quiet)+.15:
+            self.state = "waiting_still"
+            return reject("waiting_still")
+        self.state = "searching"
+        if not self.tracker.anchor:
+            return reject("no_trusted_anchor")
+        anchor = self.tracker.anchor[0].pose
+        loc = self.tracker.locator
+        candidates = self.geometry(frame)
+        radius = 180 + 1.5*self.travel
+        viable = []
+        ambiguous = False
+        for fix in candidates:
+            if fix.pose is None:
+                ambiguous |= fix.status == "ambiguous_heading"
+                continue
+            x,y,h = fix.pose
+            if math.dist((x,y),anchor[:2]) > radius:
+                continue
+            if math.dist((loc.width-x,loc.height-y),anchor[:2]) <= radius:
+                return reject("ambiguous_heading")
+            if all(math.dist(fix.pose[:2],v.pose[:2]) > 50 or
+                   abs(math.remainder(h-v.pose[2],math.tau)) > .08 for v in viable):
+                viable.append(fix)
+        if ambiguous or len(viable) != 1:
+            return reject("ambiguous_heading" if ambiguous or viable else "no_local_candidate")
+        fix = viable[0]
+        old = self.candidate
+        if old and old.time == time:
+            return WallFix(time,None,None,0.,None,"duplicate_scan")
+        if (old and 0 < time-old.time <= .5 and math.dist(old.pose[:2],fix.pose[:2]) < 35
+                and abs(math.remainder(old.pose[2]-fix.pose[2],math.tau)) < math.radians(3)):
+            self.confirmations += 1
+        else:
+            self.confirmations = 1
+        self.candidate = fix
+        if self.confirmations < 3:
+            self.state = self.detail = "verifying"
+            return WallFix(time,None,None,fix.support,fix.rms_mm,"verifying")
+        self.tracker.anchor = fix,odom
+        self.tracker.pending = None
+        self.count += 1
+        self.duration = time-self.started
+        self.started = None
+        self.travel = 0.
+        self.misses = 0
+        self.state, self.detail = "tracking","recovered"
+        return fix
+
+    def geometry(self, frame):
+        loc = self.tracker.locator
+        mx,my,yaw = loc.mount
+        beams = frame.beams[::max(1,math.ceil(len(frame.beams)/360))]
+        points = [(mx+r*math.cos(a+yaw),my+r*math.sin(a+yaw))
+                  for a,r in beams if r and math.isfinite(r) and r>0]
+        if len(points)<12:
+            return []
+        # Parallel and perpendicular walls share the same orientation modulo 90 degrees.
+        c=s=0.
+        for p,q in zip(points,points[2:]):
+            length=math.dist(p,q)
+            if 20 < length < 240:
+                angle=4*math.atan2(q[1]-p[1],q[0]-p[0])
+                c+=length*math.cos(angle)
+                s+=length*math.sin(angle)
+        direction=-math.atan2(s,c)/4
+        fixes=[]
+        for k in range(4):
+            h=direction+k*math.pi/2
+            ch,sh=math.cos(h),math.sin(h)
+            xs=sorted(ch*x-sh*y for x,y in points)
+            ys=sorted(sh*x+ch*y for x,y in points)
+            trim=min(len(points)//40,5)
+            for x in (-xs[trim],loc.width-xs[-trim-1]):
+                for y in (-ys[trim],loc.height-ys[-trim-1]):
+                    if math.dist((x,y),self.tracker.anchor[0].pose[:2]) > 300+1.5*self.travel:
+                        continue
+                    fix=loc.locate(beams,frame.time,(x,y,h))
+                    if (fix.pose or fix.status == "ambiguous_heading") and fix.support>=.80 and fix.rms_mm<=20:
+                        fixes.append(fix)
+        return fixes

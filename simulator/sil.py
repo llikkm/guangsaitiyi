@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pymunk
 from experiment import sample
-from sil_core import MOTION_REFERENCE, Simulation, settings
+from sil_core import RECOVERY_REFERENCE, Simulation, settings
 
 
 def write_line(stream, value):
@@ -24,6 +24,8 @@ def header(sim):
         version = "2.3.1"
     if "motion" in sim.options or any(sim.motions):
         version = "2.3.2"
+    if sim.options.get("sensors", {}).get("lidar", {}).get("recovery"):
+        version = "2.3.3a"
     return dict(format=3,software=version,pymunk=pymunk.version,seed=sim.world.seed,
                 options=sim.options,controller_sha256=sim.hashes)
 
@@ -80,7 +82,7 @@ def execute(sim, count, stream=None, recorded=None, gui=False, speed=1, on_step=
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config",type=Path,default=MOTION_REFERENCE)
+    parser.add_argument("--config",type=Path,default=RECOVERY_REFERENCE)
     parser.add_argument("--profile",type=Path,help="JSON profile exported by the dynamics workbench")
     parser.add_argument("--motion",type=Path,help="JSON file containing an ordered list of motion actions")
     parser.add_argument("--team",choices=("A","B"),default="A",help="Vehicle for --motion")
@@ -103,7 +105,7 @@ def main():
                 parser.error("Choose either --record or --replay")
             source = stack.enter_context(args.replay.open(encoding="utf8"))
             meta = json.loads(source.readline())
-            if meta.get("format") != 3 or meta.get("software") not in ("2.0","2.1","2.1.1","2.2","2.3.1","2.3.2") or meta.get("pymunk") != pymunk.version:
+            if meta.get("format") != 3 or meta.get("software") not in ("2.0","2.1","2.1.1","2.2","2.3.1","2.3.2","2.3.3a") or meta.get("pymunk") != pymunk.version:
                 parser.error("Expected a compatible V2 experiment")
             sim = Simulation(meta["options"],meta["seed"],replay=True)
             recorded = inputs(source)

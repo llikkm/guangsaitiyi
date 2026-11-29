@@ -1,5 +1,9 @@
 # V2 控制器接口
 
+## V2.3.3a 定位恢复
+
+启用恢复后，读取观测快照 `obs.recovery_status` 获取 state、reason、detail、count、elapsed_s。旧配置返回 None。等待定位时继续检查 `localization_health`。成功恢复只重建雷达锚点。[状态与操作](V2.3.3a手册.md)
+
 ## V2.3.2 运动任务
 
 每辆车持有一个 MotionController。发起动作或序列后，继续从原来的 `update(robot, dt)` 返回 `job.update(robot, dt)`，由原轮速环和安全监督执行。线速度为 mm/s，运动接口角度为度，Observation 原接口仍用弧度。[完整示例、状态字段与故障原因](V2.3.2手册.md)

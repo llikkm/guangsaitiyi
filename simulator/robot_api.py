@@ -100,6 +100,8 @@ class Observation:
     encoder_health: SampleHealth | None = None
     lidar_health: SampleHealth | None = None
 
+    recovery_status: dict | None = None
+
     @property
     def navigation_pose(self):
         return self.corrected_pose if self.corrected_pose is not None else self.estimated_pose
