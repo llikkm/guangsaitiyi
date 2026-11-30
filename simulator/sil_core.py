@@ -364,6 +364,8 @@ class Simulation:
         self.options = copy.deepcopy(options)
         if not replay and options.get("sensors", {}).get("lidar", {}).get("recovery"):
             self.options["sensors"]["lidar"].setdefault("bridge_center", True)
+            if "navigation" in options:
+                self.options["sensors"]["lidar"].setdefault("scan_continuity", True)
         vehicles = None
         if "dynamics" in options:
             if not replay:

@@ -70,7 +70,8 @@ class SensorSuite:
         mount = (lidar["lidar_mount_x_mm"], lidar["lidar_mount_y_mm"],
                  math.radians(lidar["lidar_mount_yaw_deg"]))
         self.tracker = WallTracker(RectangleLocator(world.c["width"], world.c["height"], mount))
-        self.recovery = Recovery(self.tracker, lidar.get('bridge_center', False)) if lidar.get('recovery') else None
+        self.recovery = Recovery(self.tracker, lidar.get('bridge_center', False),
+                                 lidar.get('scan_continuity', False)) if lidar.get('recovery') else None
         self.mount = mount
         enc = options["encoder"]
         if any(not math.isfinite(v) or v < 0 for v in enc.values()):
@@ -135,7 +136,9 @@ class SensorSuite:
         history = list(self.history)
         stamps = [time for time, _ in history]
         prior = pose_at(history, stamps, frame.time)
-        beams = deskew(frame, history, stamps, prior, self.mount) if self.deskew and not (self.recovery and self.recovery.started is not None) else frame.beams
+        recovering = self.recovery and self.recovery.started is not None
+        beams = deskew(frame, history, stamps, prior, self.mount) if self.deskew and (
+            not recovering or self.recovery.scan_continuity) else frame.beams
         world.wall_fixes[index] = (self.recovery.update(self.scan, beams, prior) if self.recovery
                                   else self.tracker.update(beams, frame.time, prior))
         world.scans[index] = frame.beams

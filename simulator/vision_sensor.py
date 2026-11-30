@@ -27,11 +27,16 @@ class Camera:
         self.next_time = None
         self.frame = self.delivery_tick = None
 
+    def mount_pose(self, car):
+        c = self.c
+        origin = car.body.local_to_world((c["forward_mm"], c["lateral_mm"]))
+        axis = car.body.angle + math.radians(c["yaw_deg"])
+        return origin, axis
+
     def capture(self, world, index, now):
         c = self.c
         car = world.cars[index]
-        origin = car.body.local_to_world((c["forward_mm"], c["lateral_mm"]))
-        axis = car.body.angle + math.radians(c["yaw_deg"])
+        origin, axis = self.mount_pose(car)
         pieces = []
         for team, kind, body in world.pieces:
             offset = body.position - origin

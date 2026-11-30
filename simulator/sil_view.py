@@ -13,6 +13,13 @@ def manual_pwm(forward,turn,steering):
     return MotorCommand(clamp(forward-turn*steering,1),clamp(forward+turn*steering,1))
 
 
+def click_drive(obs, target, config, require_fix):
+    if require_fix and obs.localization_health != "fresh":
+        return MotorCommand(0,0), True, "点击目标已取消：地图定位未确认。方向键仍可驾驶。"
+    wheels, arrived = navigate(obs.navigation_pose,target,config)
+    return WheelSpeed(*wheels), arrived, ""
+
+
 def motion_dashboard(status):
     kind = status.get("action") or "idle"
     unit = {"velocity":"s","heading":"s","distance":"mm","rotate_by":"deg","rotate_to":"deg","arc":"deg"}.get(kind,"")
@@ -136,10 +143,8 @@ def draw_vision(screen, font, px, world, team, job):
     camera = world.cameras[team]
     obs = world.observation(team)
     c = camera.c
-    x, y, h = obs.navigation_pose
-    ox = x+c["forward_mm"]*math.cos(h)-c["lateral_mm"]*math.sin(h)
-    oy = y+c["forward_mm"]*math.sin(h)+c["lateral_mm"]*math.cos(h)
-    rays = [h+math.radians(c["yaw_deg"]+c["fov_deg"]*(i/24-.5)) for i in range(25)]
+    (ox, oy), axis = camera.mount_pose(world.cars[team])
+    rays = [axis+math.radians(c["fov_deg"]*(i/24-.5)) for i in range(25)]
     def ring(r):
         return [px(ox+r*math.cos(a),oy+r*math.sin(a)) for a in rays]
     old_clip = screen.get_clip()
@@ -156,7 +161,7 @@ def draw_vision(screen, font, px, world, team, job):
     screen.set_clip(old_clip)
     frame = obs.camera
     count = len(frame.pieces) if frame else 0
-    label = f"视觉 {count} 枚   蓝线 视场(Nav)   青圈 当前   灰圈 记忆   黄圈 目标   实心棋子及车迹 物理真值"
+    label = f"视觉 {count} 枚   蓝线 车载相机实际视场   青圈 观测投影   灰圈 记忆   黄圈 目标   实心棋子及车迹 物理真值"
     screen.blit(font.render(label,True,(205,224,239)),(24,42))
     if frame and frame.pieces:
         p = min(frame.pieces,key=lambda p: math.hypot(p.forward_mm,p.lateral_mm))
@@ -301,8 +306,8 @@ def watch(sim,advance,speed):
                         target = None
                     if target:
                         try:
-                            cmd,arrived = navigate(w.observation(team).navigation_pose,target,w.cars[team].c)
-                            sim.manual[team] = WheelSpeed(*cmd)
+                            sim.manual[team], arrived, action_message = click_drive(
+                                w.observation(team), target, w.cars[team].c, bool(w.sensor_config))
                             if arrived: target = None
                         except Exception as exc:
                             if not sim.supervisors:

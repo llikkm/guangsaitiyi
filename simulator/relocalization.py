@@ -4,7 +4,7 @@ from wall_localization import WallFix
 
 
 class Recovery:
-    def __init__(self, tracker, bridge_center=False):
+    def __init__(self, tracker, bridge_center=False, scan_continuity=False):
         self.bridge_center = bridge_center
         self.exit_stamp = None
         self.tracker = tracker
@@ -13,6 +13,10 @@ class Recovery:
         self.count = self.misses = self.confirmations = 0
         self.started = self.quiet = self.duration = self.candidate = None
         self.travel = 0.
+        self.scan_continuity = scan_continuity
+        self.provisional = None
+        self.clean_frames = 0
+        self.last_bad_feedback = -math.inf
 
     def request(self, now, reason):
         if self.started is None:
@@ -25,6 +29,8 @@ class Recovery:
 
     def observe(self, now, speeds, gyro, clipped, fresh, dt):
         self.travel += abs(sum(speeds)/2)*dt
+        if clipped or not fresh:
+            self.last_bad_feedback = now
         if self.bridge_center and self.state == "crossing_center" and not fresh:
             self.request(now, "stale_motion_feedback")
         if clipped:
@@ -70,6 +76,10 @@ class Recovery:
 
     def update(self, frame, compensated, odom):
         time = frame.time
+        if self.scan_continuity and (self.started is not None or self.state == "crossing_center"):
+            fix = self.follow_scans(frame, compensated, odom)
+            if fix is not None:
+                return fix
         if self.started is None:
             if self.state == "crossing_center":
                 fix = self.track_center_exit(compensated, time, odom)
@@ -79,6 +89,8 @@ class Recovery:
             else:
                 fix = self.tracker.update(compensated, time, odom)
             if fix.pose:
+                self.provisional = None
+                self.clean_frames = 0
                 if self.misses:
                     self.detail = fix.status
                 self.misses = 0
@@ -140,6 +152,8 @@ class Recovery:
             self.state = self.detail = "verifying"
             return WallFix(time,None,None,fix.support,fix.rms_mm,"verifying")
         self.tracker.anchor = fix,odom
+        self.provisional = None
+        self.clean_frames = 0
         self.tracker.pending = None
         self.count += 1
         self.duration = time-self.started
@@ -148,6 +162,41 @@ class Recovery:
         self.misses = 0
         self.state, self.detail = "tracking","recovered"
         return fix
+
+    def follow_scans(self, frame, beams, odom):
+        """Carry the last trusted branch across short scan intervals. Never seed from truth."""
+        previous = self.provisional or self.tracker.anchor
+        if previous is None or not 0 < frame.time-previous[0].time <= .24:
+            self.clean_frames = 0
+            return None
+        prior = self.tracker.predict(previous, odom)
+        loc = self.tracker.locator
+        fit = loc.locate(beams, frame.time, prior, provisional=True)
+        old = previous[0].pose
+        if (not fit.pose or fit.support < .80 or fit.rms_mm > 20
+                or math.dist(fit.pose[:2], old[:2]) > 125
+                or abs(math.remainder(fit.pose[2]-old[2], math.tau)) > math.radians(65)
+                or math.dist(fit.pose[:2], prior[:2]) > 65
+                or abs(math.remainder(fit.pose[2]-prior[2], math.tau)) > math.radians(10)):
+            self.clean_frames = 0
+            return None
+        self.provisional = fit, odom
+        x,y,_ = fit.pose
+        outside = math.hypot(loc.width-2*x, loc.height-2*y) > 300
+        if (self.started is None or self.reason == "operator" or not outside
+                or frame.times[0] <= max(self.started, self.last_bad_feedback)):
+            self.clean_frames = 0
+            return None
+        self.clean_frames += 1
+        if self.clean_frames < 3:
+            return None
+        self.tracker.anchor, self.tracker.pending = self.provisional, None
+        self.duration = frame.time-self.started
+        self.started = self.provisional = self.exit_stamp = self.candidate = None
+        self.travel = self.clean_frames = self.confirmations = self.misses = 0
+        self.count += 1
+        self.state, self.detail = "tracking", "recovered_scan_continuity"
+        return fit
 
     def geometry(self, frame):
         loc = self.tracker.locator

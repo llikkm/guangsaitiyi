@@ -30,7 +30,7 @@ class RectangleLocator:
         self.width, self.height = width_mm, height_mm
         self.mount = mount  # forward, left, yaw relative to body
 
-    def locate(self, beams, time, prior):
+    def locate(self, beams, time, prior, *, provisional=False):
         """Solve one scan with a known approximate body pose at acquisition."""
         forward, left, yaw = self.mount
         points = [(forward + r * math.cos(a + yaw), left + r * math.sin(a + yaw))
@@ -90,7 +90,7 @@ class RectangleLocator:
                 # Both headings fit the same four walls. Near centre even the
                 # independently supplied position prior cannot select a branch.
                 mirror = (self.width-x,self.height-y)
-                if math.dist(mirror,prior[:2]) <= 300:
+                if not provisional and math.dist(mirror,prior[:2]) <= 300:
                     return reject("ambiguous_heading")
                 return WallFix(time,(x,y,math.remainder(h,math.tau)),
                                (x,self.width-x,y,self.height-y),support,rms,"ok")
