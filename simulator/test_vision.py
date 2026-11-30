@@ -39,7 +39,16 @@ class VisionTests(unittest.TestCase):
         o = scenario([[0,2,1150,500]])
         o["teams"][0]["vehicle"] = {"bumper":"u","bumper_depth":25}
         w = Simulation(o).world
-        self.assertFalse(w.cameras[0].pending[0].pieces)
+        self.assertEqual([p.kind for p in w.cameras[0].pending[0].pieces],[2])
+        # The original recording format predates the camera-model flag.
+        legacy = Simulation(o,replay=True).world
+        self.assertFalse(legacy.cameras[0].pending[0].pieces)
+
+        # The sight line passes through the opponent's protruding rail only.
+        o = scenario([[0,2,1150,500]],other=(850,650,-math.pi/2))
+        o["teams"][1]["vehicle"] = {"bumper":"u","bumper_depth":60}
+        w = Simulation(o).world
+        self.assertEqual([p.kind for p in w.cameras[0].pending[0].pieces],[2])
 
     def test_loss_and_wrong_kind(self):
         for opts in [dict(miss_probability=1),dict(wrong_kind_probability=1)]:

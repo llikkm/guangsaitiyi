@@ -37,6 +37,10 @@ class Camera:
         c = self.c
         car = world.cars[index]
         origin, axis = self.mount_pose(car)
+        transparent = {car.shape}
+        if world.c.get("camera_ignores_push_plates", True):
+            for vehicle in world.cars:
+                transparent.update(vehicle.rails)
         pieces = []
         for team, kind, body in world.pieces:
             offset = body.position - origin
@@ -46,7 +50,7 @@ class Camera:
                     math.radians(c["fov_deg"] / 2) + 1e-12):
                 continue
             hits = world.space.segment_query(origin, body.position, 0, pm.ShapeFilter())
-            if any(hit.shape != car.shape and hit.shape.body != body for hit in hits):
+            if any(hit.shape not in transparent and hit.shape.body != body for hit in hits):
                 continue
             if self.rng.random() < c["miss_probability"]:
                 continue

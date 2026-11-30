@@ -362,6 +362,12 @@ def pack(cmd):
 class Simulation:
     def __init__(self, options, seed=42, replay=False):
         self.options = copy.deepcopy(options)
+        if any("camera" in team for team in options["teams"]):
+            # Old recordings included low push plates in the camera ray test.
+            if replay:
+                self.options["config"].setdefault("camera_ignores_push_plates", False)
+            else:
+                self.options["config"]["camera_ignores_push_plates"] = True
         if not replay and options.get("sensors", {}).get("lidar", {}).get("recovery"):
             self.options["sensors"]["lidar"].setdefault("bridge_center", True)
             if "navigation" in options:

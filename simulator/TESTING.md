@@ -174,3 +174,8 @@ Pygame 导入时报告第三方 pkg_resources 弃用提示。上述数字来自�
 
 复现命令为 `py -3.12 simulator/experiments/check_lidar_recovery.py simulator/runs/20261130-232203-528716/run.jsonl --plot simulator/experiments/manual_recovery.png`。最新一段原录像在 7.27 s 进入 gyro_saturated，11.45 s 起停稳重定位仍报告 ambiguous_heading。新版在 7.76 s 和 18.60 s 重建锚点。另两段覆盖再次超量程和中心穿越。长间断后矩形场地的镜像歧义仍可能阻止恢复。
 全量 126 项通过。重跑 30 组寻棋仍为 22 组确认接近，8 组定位过期退出。
+
+
+### 低推板视觉回归
+
+重现 20261130-235014-022550 录像 63.85 秒的场景后，重新启动寻棋，两次均选中 #131 和同一个停车点 (1039.01, 1639.20) mm。原记录在 65.41 秒报 target_expired，新规则在 69.005 秒确认停车，物理车心距黄点 16.86 mm。全量 126 项通过，覆盖己方及对方推板、对方底盘、棋子遮挡及历史录像行为。[轨迹对照](experiments/push_plate_approach.png)
