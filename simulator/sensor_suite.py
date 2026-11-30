@@ -8,6 +8,7 @@ from relocalization import Recovery
 from encoder_sensor import EncoderSample
 from imu_sensor import GYRO_SENSITIVITY, ImuSensor, imu_defaults
 from lidar_sensor import LidarSensor, lidar_defaults
+from odometry import Odometry
 from robot_api import ScanSample
 from units import counts_to_travel
 from wall_localization import RectangleLocator, WallTracker
@@ -71,7 +72,11 @@ class SensorSuite:
                  math.radians(lidar["lidar_mount_yaw_deg"]))
         self.tracker = WallTracker(RectangleLocator(world.c["width"], world.c["height"], mount))
         self.recovery = Recovery(self.tracker, lidar.get('bridge_center', False),
-                                 lidar.get('scan_continuity', False)) if lidar.get('recovery') else None
+                                 lidar.get('scan_continuity', False),
+                                 lidar.get('center_history', False)) if lidar.get('recovery') else None
+        self.nav_odom = (Odometry(world.estimates[index].pose,world.c)
+                         if self.recovery and self.recovery.center_history else None)
+        self.still_since = None
         self.mount = mount
         enc = options["encoder"]
         if any(not math.isfinite(v) or v < 0 for v in enc.values()):
@@ -114,7 +119,21 @@ class SensorSuite:
             world.gyros[index] = self.imu_sample.yaw_rate
         estimate = world.estimates[index]
         estimate.update(world.counts[index], world.gyros[index], dt)
-        self.history.append((now, estimate.pose))
+        if self.nav_odom:
+            imu, enc = self.imu_sample, self.encoder
+            fresh = imu and enc and now-imu.time <= 3/c["imu_hz"] and now-enc.time <= 3/c["encoder_hz"]
+            clipped = bool(imu and any(imu.gyro_saturated))
+            left,right = world.measured_speed[index]
+            gyro = world.gyros[index]
+            if fresh and not clipped and left == right == 0 and abs(gyro) < math.radians(1):
+                if self.still_since is None:
+                    self.still_since = now
+            else:
+                self.still_since = None
+            stationary = self.still_since is not None and now-self.still_since >= .2
+            self.recovery.motion_evidence(now,gyro,(right-left)/car.c["track"],fresh,clipped,stationary,dt)
+            self.nav_odom.update(world.counts[index],0. if stationary else gyro,dt)
+        self.history.append((now, (self.nav_odom or estimate).pose))
         frame = self.lidar.update(world, car, now)
         if self.recovery:
             imu, enc = self.imu_sample, self.encoder

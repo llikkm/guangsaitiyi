@@ -22,6 +22,7 @@ DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
 VISION_REFERENCE = REFERENCE.with_name('v234.toml')
+CENTER_REFERENCE = REFERENCE.with_name('v234a.toml')
 NAVIGATION_REFERENCE = REFERENCE.with_name("v233b.toml")
 RECOVERY_REFERENCE = REFERENCE.with_name('v233a.toml')
 MOTION_REFERENCE = REFERENCE.with_name("v232.toml")
@@ -317,7 +318,7 @@ class Plant(World):
                                scan.time if scan else 0., self.gyros[i], imu.time if imu else 0.,
                                self.counts[i], encoder.time if encoder else 0., self.wall_fixes[i],
                                scan, imu, encoder,
-                               suite.tracker.predict(suite.tracker.anchor, self.estimates[i].pose)
+                               suite.tracker.predict(suite.tracker.anchor, (suite.nav_odom or self.estimates[i]).pose)
                                if anchor else None,
                                now, stamp, age, health,
                                sample_health(now, imu.time if imu else None, 3/self.c["imu_hz"],

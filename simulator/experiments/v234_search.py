@@ -11,9 +11,9 @@ from sil_core import Simulation, VISION_REFERENCE, settings
 OUT = Path(__file__).with_name("v234_results")
 
 
-def trial(seed):
+def trial(seed, profile=VISION_REFERENCE):
     rng = random.Random(seed)
-    o = settings(VISION_REFERENCE)
+    o = settings(profile)
     x, y = rng.uniform(1200,1800), rng.uniform(700,1300)
     o["scene"] = dict(pieces=[[0,rng.randrange(7),x,y]])
     sim = Simulation(o, seed)

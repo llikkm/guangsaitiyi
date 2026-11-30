@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pymunk
 from experiment import sample
-from sil_core import VISION_REFERENCE, Simulation, settings
+from sil_core import CENTER_REFERENCE, Simulation, settings
 
 
 def write_line(stream, value):
@@ -30,6 +30,8 @@ def header(sim):
         version = "2.3.3b"
     if any("camera" in t for t in sim.options["teams"]):
         version = "2.3.4"
+    if sim.options.get("sensors",{}).get("lidar",{}).get("center_history"):
+        version = "2.3.4a"
     return dict(format=3,software=version,pymunk=pymunk.version,seed=sim.world.seed,
                 options=sim.options,controller_sha256=sim.hashes)
 
@@ -86,7 +88,7 @@ def execute(sim, count, stream=None, recorded=None, gui=False, speed=1, on_step=
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config",type=Path,default=VISION_REFERENCE)
+    parser.add_argument("--config",type=Path,default=CENTER_REFERENCE)
     parser.add_argument("--profile",type=Path,help="JSON profile exported by the dynamics workbench")
     parser.add_argument("--motion",type=Path,help="JSON file containing an ordered list of motion actions")
     parser.add_argument("--team",choices=("A","B"),default="A",help="Vehicle for --motion")
@@ -109,7 +111,7 @@ def main():
                 parser.error("Choose either --record or --replay")
             source = stack.enter_context(args.replay.open(encoding="utf8"))
             meta = json.loads(source.readline())
-            if meta.get("format") != 3 or meta.get("software") not in ("2.0","2.1","2.1.1","2.2","2.3.1","2.3.2","2.3.3a","2.3.3b","2.3.4") or meta.get("pymunk") != pymunk.version:
+            if meta.get("format") != 3 or meta.get("software") not in ("2.0","2.1","2.1.1","2.2","2.3.1","2.3.2","2.3.3a","2.3.3b","2.3.4","2.3.4a") or meta.get("pymunk") != pymunk.version:
                 parser.error("Expected a compatible V2 experiment")
             sim = Simulation(meta["options"],meta["seed"],replay=True)
             recorded = inputs(source)

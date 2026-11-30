@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import VISION_REFERENCE, Plant, settings
+from sil_core import CENTER_REFERENCE, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -249,7 +249,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.4 · 运动控制实验台")
+        root.title("光电象棋 V2.3.4a · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -265,7 +265,7 @@ class Workbench:
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
         root.bind("<F11>",lambda _:self.launch(False,search=True))
         root.bind("<F10>",lambda _:self.motion_editor())
-        self.populate(settings(VISION_REFERENCE))
+        self.populate(settings(CENTER_REFERENCE))
 
     def motion_editor(self):
         if not self.base.get("safety") or not self.base.get("sensors"):

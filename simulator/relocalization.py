@@ -4,7 +4,7 @@ from wall_localization import WallFix
 
 
 class Recovery:
-    def __init__(self, tracker, bridge_center=False, scan_continuity=False):
+    def __init__(self, tracker, bridge_center=False, scan_continuity=False, center_history=False):
         self.bridge_center = bridge_center
         self.exit_stamp = None
         self.tracker = tracker
@@ -17,6 +17,32 @@ class Recovery:
         self.provisional = None
         self.clean_frames = 0
         self.last_bad_feedback = -math.inf
+        self.center_history = center_history
+        self.center_state = "outside"
+        self.branches = []
+        self.cold_ambiguous = False
+        self.stationary = False
+        self.yaw_budget = 0.
+        self.budget_anchor = None
+        self.disagreement_since = None
+
+    def motion_evidence(self, now, gyro, wheel_yaw, fresh, clipped, stationary, dt):
+        self.stationary = stationary
+        anchor = self.tracker.anchor
+        if anchor and anchor[0].time != self.budget_anchor:
+            self.budget_anchor = anchor[0].time
+            self.yaw_budget = 0.
+        if not stationary:
+            self.yaw_budget += dt*(math.radians(2) + abs(gyro)*.10 + abs(wheel_yaw-gyro))
+        if abs(wheel_yaw-gyro) > math.radians(80):
+            if self.disagreement_since is None:
+                self.disagreement_since = now
+        else:
+            self.disagreement_since = None
+        slipping = self.disagreement_since is not None and now-self.disagreement_since >= .15
+        # The accumulated budget disqualifies an old heading, not subsequent clean scans.
+        if not fresh or clipped or slipping:
+            self.last_bad_feedback = now
 
     def request(self, now, reason):
         if self.started is None:
@@ -44,8 +70,76 @@ class Recovery:
                 self.request(now, self.reason)
 
     def status(self, now):
-        return dict(state=self.state, reason=self.reason, detail=self.detail, count=self.count,
+        status = dict(state=self.state, reason=self.reason, detail=self.detail, count=self.count,
                     elapsed_s=now-self.started if self.started is not None else self.duration)
+        if self.center_history:
+            status.update(center=self.center_state, candidates=self.branches, stationary=self.stationary,
+                          yaw_budget_deg=math.degrees(self.yaw_budget))
+        return status
+
+    def center_match(self, frame, beams, odom):
+        """Only a trusted physical motion history can distinguish symmetric scans."""
+        time, anchor, loc = frame.time, self.tracker.anchor, self.tracker.locator
+        prior = self.tracker.predict(anchor,odom) if anchor else odom
+        self.branches = []
+        central = max(abs(prior[0]-loc.width/2),abs(prior[1]-loc.height/2)) <= 300
+        if not central and self.started is None and not self.cold_ambiguous:
+            self.center_state = "outside"
+            return None
+        if self.started is not None and self.reason == "operator":
+            return None
+        fit = loc.locate(beams,time,prior,provisional=True)
+        if fit.pose is None:
+            self.center_state = fit.status
+            if anchor and self.started is None:
+                self.request(time,fit.status)
+            return None
+        x,y,h = fit.pose
+        mirror = (loc.width-x,loc.height-y, math.remainder(h+math.pi,math.tau))
+        if not anchor:
+            if math.dist(mirror[:2],prior[:2]) <= 300:
+                self.cold_ambiguous = True
+            if not self.cold_ambiguous:
+                return None
+        valid = []
+        for pose in (fit.pose,mirror):
+            pos = math.dist(pose[:2],prior[:2])
+            yaw = abs(math.degrees(math.remainder(pose[2]-prior[2],math.tau)))
+            self.branches.append(dict(pose=list(pose),distance_mm=pos,yaw_deg=yaw))
+            if pos <= 80 and yaw <= 10:
+                valid.append(pose)
+        age = time-anchor[0].time if anchor else 0.
+        trusted = self.heading_trusted(time) and self.travel <= 180
+        if anchor and valid and age <= .35:
+            predicted_motion = math.dist(prior[:2],anchor[0].pose[:2])
+            if math.dist(valid[0][:2],prior[:2]) > max(18.,.55*predicted_motion):
+                trusted = False
+                self.last_bad_feedback = time
+        if trusted and len(valid)==1 and fit.support >= .80 and fit.rms_mm <= 20:
+            pose = valid[0]
+            x,y,_ = pose
+            fix = WallFix(time,pose,(x,loc.width-x,y,loc.height-y),fit.support,fit.rms_mm,"ok")
+            self.tracker.anchor, self.tracker.pending = (fix,odom), None
+            if self.started is not None:
+                self.count += 1
+                self.duration = time-self.started
+            self.started = self.provisional = self.candidate = self.exit_stamp = None
+            self.misses = self.confirmations = self.clean_frames = self.travel = 0
+            self.state, self.detail, self.reason = "tracking","history_confirmed",""
+            self.center_state = "history_confirmed"
+            return fix
+        self.center_state = ("no_trusted_anchor" if not anchor else "motion_uncertain" if not trusted
+                             else "candidate_rejected")
+        if not anchor:
+            return WallFix(time,None,None,fit.support,fit.rms_mm,"ambiguous_heading")
+        if self.started is None:
+            self.request(time,self.center_state)
+        return None
+
+    def heading_trusted(self, time):
+        anchor = self.tracker.anchor
+        return (anchor is not None and time > anchor[0].time > self.last_bad_feedback
+                and self.yaw_budget + (time-anchor[0].time)*math.radians(1) <= math.radians(35))
 
     def track_center_exit(self, beams, time, odom):
         anchor = self.tracker.anchor
@@ -76,6 +170,12 @@ class Recovery:
 
     def update(self, frame, compensated, odom):
         time = frame.time
+        if self.center_history:
+            fix = self.center_match(frame, compensated, odom)
+            if fix is not None:
+                return fix
+            if self.cold_ambiguous and not self.tracker.anchor:
+                return WallFix(time,None,None,0.,None,"no_trusted_anchor")
         if self.scan_continuity and (self.started is not None or self.state == "crossing_center"):
             fix = self.follow_scans(frame, compensated, odom)
             if fix is not None:
@@ -132,7 +232,12 @@ class Recovery:
             if math.dist((x,y),anchor[:2]) > radius:
                 continue
             if math.dist((loc.width-x,loc.height-y),anchor[:2]) <= radius:
-                return reject("ambiguous_heading")
+                if not self.center_history or not self.heading_trusted(time):
+                    return reject("ambiguous_heading")
+                predicted = self.tracker.predict(self.tracker.anchor,odom)
+                if (math.dist((x,y),predicted[:2]) > min(radius,200)
+                        or abs(math.remainder(h-predicted[2],math.tau)) > math.radians(10)):
+                    continue
             if all(math.dist(fix.pose[:2],v.pose[:2]) > 50 or
                    abs(math.remainder(h-v.pose[2],math.tau)) > .08 for v in viable):
                 viable.append(fix)

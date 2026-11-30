@@ -134,6 +134,9 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
         seconds = data['elapsed_s']
         timing = '—' if seconds is None else f'{seconds:.2f} s'
         line(f"定位恢复  {data['state']}   {data['count']} 次   {timing}   {data['reason']}   {data['detail']}",24,655)
+        if "center" in data and not action_message:
+            errors = " / ".join(f"{b['yaw_deg']:.1f}°" for b in data["candidates"])
+            line(f"中心 {data['center']}   航向残差 {errors or '无候选'}   静止约束 {data['stationary']}",24,679)
     if action_message:
         line(action_message,24,679,accent)
 
@@ -190,6 +193,8 @@ def watch(sim,advance,speed):
             version = "2.3.3b"
         if any("camera" in t for t in sim.options["teams"]):
             version = "2.3.4"
+        if w.sensor_config and w.sensor_config["lidar"].get("center_history"):
+            version = "2.3.4a"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
@@ -324,6 +329,12 @@ def watch(sim,advance,speed):
                         path.append(px(*car.body.position))
             screen.fill((20,31,40))
             draw(w,team,trails,target)
+            recovery = w.observation(team).recovery_status or {}
+            for candidate in recovery.get("candidates", ()):
+                x,y,h = candidate["pose"]
+                marker = px(x,y)
+                pg.draw.circle(screen,(213,153,244),marker,6,1)
+                pg.draw.line(screen,(213,153,244),marker,px(x+70*math.cos(h),y+70*math.sin(h)),2)
             job = sim.motion_status(team)
             if w.cameras[team]:
                 draw_vision(screen, font, px, w, team, job)

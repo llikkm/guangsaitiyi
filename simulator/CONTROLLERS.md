@@ -118,3 +118,8 @@ obstacles = [[900, 400, 100, 160, 180]]
 ## V2.2 原始传感器
 
 `robot.lidar_sample` 提供逐束采样时刻，`robot.imu_sample` 提供传感器坐标系六轴 SI 读数，`robot.encoder_sample` 提供 TIM3/TIM8 寄存器值。第一次交付之前三个字段各自可为 None。控制器只接收已经可用的样本。[接口、单位和实车适配](V2.2手册.md)
+
+
+## V2.3.4a 中心定位诊断
+
+控制器仍读取 obs.navigation_pose 和 obs.localization_health。新版 obs.recovery_status 增加 center、stationary、yaw_budget_deg 及 candidates。每个候选包含 pose（mm、mm、rad）、distance_mm 和 yaw_deg（相对采样时刻运动预测的绝对残差）。中心冷启动可能持续返回 uninitialized。estimated_pose 始终保留原始里程计输出。

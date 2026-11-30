@@ -9,11 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sil_core import Simulation
 
 
-def compare(path):
+def compare(path, center_history=False):
     with path.open(encoding="utf8") as stream:
         meta = json.loads(next(stream))
         options = meta["options"]
         options["sensors"]["lidar"]["scan_continuity"] = True
+        if center_history:
+            options["sensors"]["lidar"]["center_history"] = True
         sim = Simulation(options, meta["seed"], replay=True)
         old_count = new_count = total = 0
         worst_error = worst_angle = 0.
@@ -55,8 +57,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording",type=Path)
     parser.add_argument("--plot",type=Path)
+    parser.add_argument("--center-history", action="store_true")
     args = parser.parse_args()
-    rows = compare(args.recording)
+    rows = compare(args.recording,args.center_history)
     if args.plot:
         import matplotlib.pyplot as plt
         times,old,new,a,b = zip(*rows)

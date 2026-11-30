@@ -2,7 +2,9 @@
 
 手动驾驶时，地图点击目标要求定位有效。单个摄像头的实际视场随车身转动。短时超量程后，定位模块可用连续围挡扫描重新确认车身位姿。[录像误差图](simulator/experiments/manual_recovery.png)
 
-当前版本 **V2.3.4**。运行 `py -3.12 simulator/studio.py`，按 F11 观察甲车从发现棋子到停车的过程。[寻棋手册](simulator/V2.3.4手册.md) · [30 组实验结果](simulator/experiments/v234_results/report.md)
+当前版本 **V2.3.4a**。在中央布棋区停车时，已有可靠航向的小车可继续用雷达确认定位。[中心定位手册](simulator/V2.3.4a手册.md) · [三种模式实验](simulator/experiments/v234a_results.md)
+
+V2.3.4 寻棋入口。运行 `py -3.12 simulator/studio.py`，按 F11 观察甲车从发现棋子到停车的过程。[寻棋手册](simulator/V2.3.4手册.md) · [30 组实验结果](simulator/experiments/v234_results/report.md)
 
 **V2.3.3b**。在工作台按 F10，选择分段式或连续式目标位姿导航，输入目标坐标和可选终点航向。实时窗口和回放均可查看参考线、目标与车辆轨迹。[导航手册](simulator/V2.3.3b手册.md) · [轨迹对照图](simulator/experiments/pose_navigation.png)
 
