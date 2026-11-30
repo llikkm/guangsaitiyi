@@ -1,6 +1,8 @@
 # 光电象棋智能车
 
-当前版本为 **V2.3.3b**。在工作台按 F10，选择分段式或连续式目标位姿导航，输入目标坐标和可选终点航向。实时窗口和回放均可查看参考线、目标与车辆轨迹。[导航手册](simulator/V2.3.3b手册.md) · [轨迹对照图](simulator/experiments/pose_navigation.png)
+当前版本 **V2.3.4**。运行 `py -3.12 simulator/studio.py`，按 F11 观察甲车从发现棋子到停车的过程。[寻棋手册](simulator/V2.3.4手册.md) · [30 组实验结果](simulator/experiments/v234_results/report.md)
+
+**V2.3.3b**。在工作台按 F10，选择分段式或连续式目标位姿导航，输入目标坐标和可选终点航向。实时窗口和回放均可查看参考线、目标与车辆轨迹。[导航手册](simulator/V2.3.3b手册.md) · [轨迹对照图](simulator/experiments/pose_navigation.png)
 
 **V2.3.3a**。高速旋转导致定位失锁后可停稳重新定位，驾驶窗口按 L 手动触发。[使用说明与定量验证](simulator/V2.3.3a手册.md)
 
@@ -10,7 +12,7 @@ V2.3.1。控制指令按仿真时钟到期，急停后由操作者复位。工�
 
 V2.2.2 同时显示原始里程计 `Estimated xy` 和点击导航使用的 `Nav xy mm`。顶墙时可直接观察轮子空转造成的定位误差。
 
-当前交付为二维仿真平台和 STM32 底盘控制基线。棋子识别和自主对弈策略待开发。[雷达采集分析](lidar_analysis/README.md) · [接线与调试入口](开发基本调线.md)
+当前交付为二维仿真平台和 STM32 底盘控制基线。真实相机识别和自主对弈策略待开发。[雷达采集分析](lidar_analysis/README.md) · [接线与调试入口](开发基本调线.md)
 
 [二维仿真运行说明](simulator/README.md) · [仿真测试记录](simulator/TESTING.md) · [STM32 小车工程说明](AMR_NEW_CodingDay4/README-CodingDay4.md)
 

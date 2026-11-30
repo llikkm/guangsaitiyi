@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from imu_sensor import ImuSample
     from encoder_sensor import EncoderSample
+from piece_map import CameraFrame, PieceTrack
 from wall_localization import WallFix, pavo_scan
 
 
@@ -101,6 +102,9 @@ class Observation:
     lidar_health: SampleHealth | None = None
 
     recovery_status: dict | None = None
+
+    camera: CameraFrame | None = None
+    piece_tracks: tuple[PieceTrack, ...] = ()
 
     @property
     def navigation_pose(self):

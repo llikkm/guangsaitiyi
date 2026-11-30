@@ -21,6 +21,7 @@ REFERENCE = Path(__file__).with_name("v2.toml")
 DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
+VISION_REFERENCE = REFERENCE.with_name('v234.toml')
 NAVIGATION_REFERENCE = REFERENCE.with_name("v233b.toml")
 RECOVERY_REFERENCE = REFERENCE.with_name('v233a.toml')
 MOTION_REFERENCE = REFERENCE.with_name("v232.toml")
@@ -44,6 +45,9 @@ def settings(path=REFERENCE):
         team = reference[name] | data.get(name, {})
         base = path.parent if "controller" in data.get(name,{}) else REFERENCE.parent
         team["controller"] = str((base/team["controller"]).resolve())
+        if "camera" in team:
+            from vision_sensor import DEFAULTS
+            team["camera"] = DEFAULTS | team["camera"]
         teams.append(team)
     options = dict(config=c, teams=teams, scene=data.get("scene", {}),
                    fps=data.get("display", {}).get("fps", 60))
@@ -130,7 +134,9 @@ class SpeedLoop:
 
 
 class Plant(World):
-    def __init__(self, c, seed, scene, vehicles=None, sensors=None):
+    def __init__(self, c, seed, scene, vehicles=None, sensors=None, cameras=None):
+        self.camera_options = cameras or [{}, {}]
+        self.cameras = [None, None]
         self.sensor_config = sensors
         self.vehicles = vehicles
         self.locator = RectangleLocator(c["width"], c["height"])
@@ -225,6 +231,28 @@ class Plant(World):
         self.wall_fixes = [None, None]
         for i, suite in enumerate(self.suites):
             suite.update(self, i, 0., initial=True)
+        from vision_sensor import Camera
+        from piece_map import PieceMap
+        self.cameras = [Camera(cfg, self.seed + 17011*i + 3181*self.match.round, self.c["rate"])
+                        if cfg and cfg.get("enabled", True) else None
+                        for i, cfg in enumerate(self.camera_options)]
+        self.piece_maps = [PieceMap(), PieceMap()]
+        self.capture_poses = [{}, {}]
+        self.update_cameras()
+
+    def update_cameras(self):
+        now = self.elapsed/self.c["rate"]
+        for i, camera in enumerate(self.cameras):
+            if camera is None:
+                continue
+            captured, delivered = camera.update(self, i, now)
+            memory = self.piece_maps[i]
+            memory.expire(now)
+            if captured:
+                obs = self.observation(i)
+                self.capture_poses[i][now] = obs.navigation_pose if obs.localization_health == "fresh" else None
+            if delivered:
+                memory.observe(delivered, self.capture_poses[i].pop(delivered.timestamp), now)
 
     def advance_drive(self, commands, dt):
         due = self.schedule.due("motor_hz",self.elapsed)
@@ -244,6 +272,7 @@ class Plant(World):
         if self.sensor_config is not None:
             for i, suite in enumerate(self.suites):
                 suite.update(self, i, dt)
+            self.update_cameras()
             return
         c, tick = self.c, self.elapsed
         if self.schedule.due("encoder_hz", tick):
@@ -295,7 +324,9 @@ class Plant(World):
                                              bool(imu and imu.saturated)),
                                sample_health(now, encoder.time if encoder else None, 3/self.c["encoder_hz"]),
                                sample_health(now, scan.time if scan else None, lidar_limit),
-                               suite.recovery.status(now) if suite.recovery else None)
+                               suite.recovery.status(now) if suite.recovery else None,
+                               self.cameras[i].frame if self.cameras[i] else None,
+                               tuple(self.piece_maps[i].tracks.values()) if self.cameras[i] else ())
         anchor = self.wall_trackers[i].anchor
         last_fix = anchor[0].time if anchor else None
         age = self.elapsed/rate - last_fix if anchor else None
@@ -340,7 +371,7 @@ class Simulation:
             vehicles = [vehicle_config(self.options["config"],team,options["dynamics"],i)
                         for i,team in enumerate(options["teams"])]
         self.world = Plant(self.options["config"],seed,self.options["scene"],vehicles,
-                           self.options.get("sensors"))
+                           self.options.get("sensors"), [t.get("camera") for t in options["teams"]])
         from safety import ManualInputs, SafetySupervisor
         self.supervisors = ([SafetySupervisor(options["safety"]["command_timeout_s"]) for _ in range(2)]
                             if "safety" in options else [])
@@ -371,12 +402,33 @@ class Simulation:
             test = options["motion_test"]
             self.start_motion(test["team"], test["actions"])
 
+        if not replay and "search_test" in options:
+            self.start_search(options["search_test"])
+
+    def start_search(self, team, target_team=None):
+        from piece_search import PieceSearch
+        drive = self._new_motion_controller(team)
+        if not self.world.cameras[team]:
+            raise ValueError("Enable the selected camera before searching")
+        target_team = self.options["teams"][team].get("target_team", team) if target_team is None else target_team
+        if target_team not in (0, 1):
+            raise ValueError("Target team must be 0 or 1")
+        c = self.world.cars[team].c
+        from vehicle import bumper_points
+        radius = max([math.hypot(c["length"], c["breadth"])/2] +
+                     [math.hypot(x,y)+c["bumper_radius"] for x,y in bumper_points(c)])
+        self.motions[team] = PieceSearch(drive, target_team, (c["width"]/2,c["height"]/2),
+                                         team, radius+c["diameter"]/2+85, self.world.elapsed/c["rate"])
+        self.manual.pop(team, None)
+        self.motion_owned[team] = True
+        self.motion_events.append(dict(team=team,event="piece_search",target_team=target_team))
+
     def navigate_to(self, team, x, y, heading=None, algorithm="segmented", **options):
         if heading is not None:
             options["angle"] = heading
         self.start_motion(team,[dict(kind="pose_"+algorithm,x=x,y=y,**options)])
 
-    def start_motion(self, team, actions):
+    def _new_motion_controller(self, team):
         from motion import MotionController
         if self.replay or not self.supervisors or not self.world.sensor_config:
             raise ValueError("Motion tests require live sensor and safety profiles")
@@ -392,8 +444,11 @@ class Simulation:
             if not math.isfinite(limit) or limit <= 0:
                 raise ValueError(f"Invalid {key}")
             limits.append(min(limit, car.c["speed"], free))
-        job = MotionController(car.c["track"], *limits, options={
+        return MotionController(car.c["track"], *limits, options={
             k: v for k, v in cfg.items() if k not in ("left_limit", "right_limit")})
+
+    def start_motion(self, team, actions):
+        job = self._new_motion_controller(team)
         now = self.world.elapsed / self.world.c["rate"]
         job.start(copy.deepcopy(actions), now)
         for row in job.actions:
@@ -569,6 +624,16 @@ class Simulation:
                     job.cancel(self.supervisors[i].reason)
             row.update(motion_status=[self.motion_status(i) for i in range(2)], motion_events=self.motion_events)
         self.motion_events = []
+        if any(w.cameras):
+            from dataclasses import asdict
+            frames = {}
+            for i, camera in enumerate(w.cameras):
+                frame = camera.frame if camera else None
+                if frame and camera.delivery_tick == tick:
+                    frames[str(i)] = dict(timestamp=frame.timestamp, available_time=frame.available_time,
+                                          pieces=[asdict(p) for p in frame.pieces])
+            if frames:
+                row["camera_frames"] = frames
         if requests:
             row['relocalize'] = requests
         if recorded is not None and row != recorded:

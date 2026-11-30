@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import NAVIGATION_REFERENCE, Plant, settings
+from sil_core import VISION_REFERENCE, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -243,13 +243,13 @@ def validate_profile(o):
     run = o.get("run",{"seed":42,"seconds":120,"speed_factor":1.})
     if min(run["seconds"],run["speed_factor"]) <= 0: raise ValueError("时长和倍率须大于零")
     vehicles = [vehicle_config(c,team,o["dynamics"],i) for i,team in enumerate(o["teams"])]
-    Plant(c,run["seed"],o["scene"],vehicles,o.get("sensors"))
+    Plant(c,run["seed"],o["scene"],vehicles,o.get("sensors"),[t.get("camera") for t in o["teams"]])
 
 
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.3b · 运动控制实验台")
+        root.title("光电象棋 V2.3.4 · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -263,8 +263,9 @@ class Workbench:
                                   ("保存方案","F7",self.save),("载入方案","F8",self.load),("回放日志","F9",self.replay)):
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
+        root.bind("<F11>",lambda _:self.launch(False,search=True))
         root.bind("<F10>",lambda _:self.motion_editor())
-        self.populate(settings(NAVIGATION_REFERENCE))
+        self.populate(settings(VISION_REFERENCE))
 
     def motion_editor(self):
         if not self.base.get("safety") or not self.base.get("sensors"):
@@ -329,6 +330,9 @@ class Workbench:
             self.motion_info = tk.StringVar(value=summary)
             ttk.Button(page,text="动作测试 [F10]",command=self.motion_editor).grid(row=0,column=0,sticky="w")
             ttk.Label(page,textvariable=self.motion_info).grid(row=0,column=1,sticky="w",padx=8)
+        if any("camera" in t for t in options["teams"]):
+            ttk.Button(page,text="甲车单棋寻棋 [F11]",command=lambda:self.launch(False,search=True)).grid(
+                row=page.grid_size()[1],column=0,sticky="w")
         if "safety" in options:
             if "speed_integral_limit" in options["config"]:
                 self.field(page,("config","speed_integral_limit"),"轮速误差积分上限 mm",
@@ -365,6 +369,11 @@ class Workbench:
             page = self.page(name+"车")
             self.field(page,("teams",i,"controller"),"controller",team["controller"],False)
             self.field(page,("teams",i,"options"),"options",team.get("options",{}),False)
+            if "camera" in team:
+                ttk.Label(page,text="虚拟相机 · 驾驶窗口按 V 启动寻棋").grid(row=page.grid_size()[1],column=0)
+                for key,value in team["camera"].items():
+                    self.field(page,("teams",i,"camera",key),key,value,False)
+                self.field(page,("teams",i,"target_team"),"寻棋阵营（0 甲 / 1 乙）",team.get("target_team",i),False)
             for key in VEHICLE: self.field(page,("teams",i,"vehicle",key),key,v[key])
             for side,motor in zip(("left","right"),motors):
                 page = self.page(name+("左" if side=="left" else "右")+"电机")
@@ -417,10 +426,16 @@ class Workbench:
             elif process.returncode: self.note.set(f"实验进程退出，错误码 {process.returncode}。请检查参数和控制器。")
         self.root.after(500,poll)
 
-    def launch(self,manual,motion=False):
+    def launch(self,manual,motion=False,search=False):
         try:
             o = self.collect()
             if not motion: o.pop("motion_test",None)
+            o.pop("search_test",None)
+            if search:
+                if not o["teams"][0].get("camera",{}).get("enabled"):
+                    raise ValueError("请先启用甲车相机")
+                o["scene"] = dict(pieces=[[int(o["teams"][0].get("target_team",0)),6,1350,950]])
+                o["search_test"] = 0
             folder = ROOT/"runs"/datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             folder.mkdir(parents=True)
             profile = folder/"profile.json"

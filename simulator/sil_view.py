@@ -115,6 +115,9 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
         gx,gy,gh = job["goal"]
         goal_heading = "任意" if gh is None else f"{gh:g}°"
         line(f"目标 ({gx:g}, {gy:g}) mm   航向 {goal_heading}   {job['reason']}",24,634)
+    elif job and job.get("action") == "piece_search":
+        line(f"寻棋 {job['phase']}   {job['state']}   目标 #{job['selected']}",left+10,525)
+        line(job["reason"],left+10,546)
     elif job:
         details = motion_dashboard(job)
         line(details[0] + "    " + details[1],left+10,525)
@@ -127,6 +130,38 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
     if action_message:
         line(action_message,24,679,accent)
 
+
+
+def draw_vision(screen, font, px, world, team, job):
+    camera = world.cameras[team]
+    obs = world.observation(team)
+    c = camera.c
+    x, y, h = obs.navigation_pose
+    ox = x+c["forward_mm"]*math.cos(h)-c["lateral_mm"]*math.sin(h)
+    oy = y+c["forward_mm"]*math.sin(h)+c["lateral_mm"]*math.cos(h)
+    rays = [h+math.radians(c["yaw_deg"]+c["fov_deg"]*(i/24-.5)) for i in range(25)]
+    def ring(r):
+        return [px(ox+r*math.cos(a),oy+r*math.sin(a)) for a in rays]
+    old_clip = screen.get_clip()
+    screen.set_clip(pg.Rect(px(0,world.c["height"]), (px(world.c["width"],0)[0]-px(0,0)[0],px(0,0)[1]-px(0,world.c["height"])[1])))
+    pg.draw.lines(screen,(131,173,227),True,ring(c["far_mm"])+ring(c["near_mm"])[::-1],1)
+    for t in obs.piece_tracks:
+        current = obs.camera and t.timestamp == obs.camera.timestamp
+        pt = px(t.x,t.y)
+        pg.draw.circle(screen,(98,225,255) if current else (178,165,155),pt,8,2)
+        if job and t.track_id == job.get("selected"):
+            pg.draw.circle(screen,(255,195,77),pt,12,2)
+    if job and job.get("search_goal"):
+        pg.draw.circle(screen,(255,195,77),px(*job["search_goal"]),5,2)
+    screen.set_clip(old_clip)
+    frame = obs.camera
+    count = len(frame.pieces) if frame else 0
+    label = f"视觉 {count} 枚   蓝线 视场(Nav)   青圈 当前   灰圈 记忆   黄圈 目标   实心棋子及车迹 物理真值"
+    screen.blit(font.render(label,True,(205,224,239)),(24,42))
+    if frame and frame.pieces:
+        p = min(frame.pieces,key=lambda p: math.hypot(p.forward_mm,p.lateral_mm))
+        text = f"最近观测  前 {p.forward_mm:.0f} / 左 {p.lateral_mm:.0f} mm   采样 {p.timestamp:.2f} s"
+        screen.blit(font.render(text,True,(146,225,245)),(330,12))
 
 def watch(sim,advance,speed):
     w = sim.world
@@ -148,6 +183,8 @@ def watch(sim,advance,speed):
             version = '2.3.3a'
         if "navigation" in sim.options:
             version = "2.3.3b"
+        if any("camera" in t for t in sim.options["teams"]):
+            version = "2.3.4"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
@@ -173,6 +210,8 @@ def watch(sim,advance,speed):
             buttons += [("取消动作 [C]",pg.K_c),("算法驾驶 [A]",pg.K_a),("故障复位 [R]",pg.K_r)]
         if recovery_enabled and sim.controllers:
             buttons.append(('重新定位 [L]',pg.K_l))
+        if any(w.cameras) and sim.controllers:
+            buttons.append(("自主寻棋 [V]",pg.K_v))
         controls = [(pg.Rect(874+i%4*105,570+i//4*23,102,21),name,key)
                     for i,(name,key) in enumerate(buttons)]
         while running:
@@ -193,6 +232,13 @@ def watch(sim,advance,speed):
                         if 0 <= x <= w.c["width"] and 0 <= y <= w.c["height"]:
                             target = (x,y)
                 if event.type == pg.KEYDOWN:
+                    if event.key == pg.K_v and sim.controllers:
+                        try:
+                            sim.start_search(team)
+                            target = None
+                            action_message = ""
+                        except ValueError as exc:
+                            action_message = str(exc)
                     if event.key == pg.K_l and recovery_enabled and sim.controllers:
                         sim.relocalize_requests.add(team)
                     if event.key == pg.K_ESCAPE: return
@@ -274,6 +320,8 @@ def watch(sim,advance,speed):
             screen.fill((20,31,40))
             draw(w,team,trails,target)
             job = sim.motion_status(team)
+            if w.cameras[team]:
+                draw_vision(screen, font, px, w, team, job)
             if job and job.get("goal"):
                 gx, gy, yaw = job["goal"]
                 marker = px(gx,gy)

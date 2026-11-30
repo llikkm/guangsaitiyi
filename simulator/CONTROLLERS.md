@@ -1,5 +1,11 @@
 # V2 控制器接口
 
+## V2.3.4 棋子观测
+
+`obs.camera` 是最近交付的只读 CameraFrame；相机关闭或首帧仍在处理中时为 None。空帧的 pieces 为空元组。timestamp 和 available_time 使用仿真秒，分别为采样时刻及处理延迟结束时刻，交付在首个满足条件的物理步。每个 PieceObservation 的 team 为 0 或 1，kind 为现有 0 至 6 棋种编号。forward_mm 向前为正，lateral_mm 向左为正，原点为车心。confidence 为模型设定的棋种正确概率，timestamp 为图像采样时间。
+
+`obs.piece_tracks` 是地图估计快照，每个 PieceTrack 提供 track_id、team、kind、x、y 和最近采样 timestamp。track_id 由每车的关联模块分配，一轮内递增。仿真接口 `sim.start_search(team, target_team=None)` 启动非阻塞任务，默认寻找配置阵营或本队。沿用 motion_status、cancel_motion 和现有急停接口。 [寻棋手册](V2.3.4手册.md)
+
 ## V2.3.3b 目标位姿
 
 调用 `motion.go_to_pose(x, y, heading=None, algorithm="segmented", now=obs.time)`，随后在控制回调返回 `motion.update(obs, dt)`。可选算法为 segmented 和 continuous。读取 status 中的 phase、position_error（mm）和 final_heading_error（°）。只有 completed 表示雷达确认，predicted_unconfirmed 会停车并终止序列。[接口、可选参数与终态](V2.3.3b手册.md)
