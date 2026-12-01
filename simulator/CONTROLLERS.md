@@ -123,3 +123,10 @@ obstacles = [[900, 400, 100, 160, 180]]
 ## V2.3.4a 中心定位诊断
 
 控制器仍读取 obs.navigation_pose 和 obs.localization_health。新版 obs.recovery_status 增加 center、stationary、yaw_budget_deg 及 candidates。每个候选包含 pose（mm、mm、rad）、distance_mm 和 yaw_deg（相对采样时刻运动预测的绝对残差）。中心冷启动可能持续返回 uninitialized。estimated_pose 始终保留原始里程计输出。
+
+
+## V2.3.5 单棋推送
+
+`Simulation.start_push(team)` 将指定车的运动控制权交给非阻塞 PiecePush。工作台单棋方案使用 configure_push_test 在启动前设置布局。推送器通过 update(obs, dt) 读取相机相对观测、关联轨迹、Nav 和反馈健康状态。静态输入为本队编号、地图与球门尺寸、车体和推板轮廓、速度上限；输出为 WheelSpeed 或停车 MotorCommand。控制代码在 piece_push.py，物理真值与裁判读取位于独立实验脚本。
+
+使用 motion_status(team) 查询 phase、selected、pre、path、direction（rad）、lateral（mm）、elapsed（s）、reason 和 failure_phase。cancel_motion 取消，trip 触发安全锁存。任务完成表示通过视觉验证。真实得分、碰撞和真实轨迹由评估器另行记录。[工作台与状态机](V2.3.5手册.md)

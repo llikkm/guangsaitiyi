@@ -9,7 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import CENTER_REFERENCE, Plant, settings
+from sil_core import PUSH_REFERENCE, configure_push_test, Plant, settings
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -249,7 +249,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.4a · 运动控制实验台")
+        root.title("光电象棋 V2.3.5 · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -263,9 +263,10 @@ class Workbench:
                                   ("保存方案","F7",self.save),("载入方案","F8",self.load),("回放日志","F9",self.replay)):
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
+        root.bind("<F12>",lambda _:self.launch(False,push=True))
         root.bind("<F11>",lambda _:self.launch(False,search=True))
         root.bind("<F10>",lambda _:self.motion_editor())
-        self.populate(settings(CENTER_REFERENCE))
+        self.populate(settings(PUSH_REFERENCE))
 
     def motion_editor(self):
         if not self.base.get("safety") or not self.base.get("sensors"):
@@ -333,6 +334,10 @@ class Workbench:
         if any("camera" in t for t in options["teams"]):
             ttk.Button(page,text="甲车单棋寻棋 [F11]",command=lambda:self.launch(False,search=True)).grid(
                 row=page.grid_size()[1],column=0,sticky="w")
+        if "push" in options:
+            ttk.Button(page,text="甲车单棋推送 [F12]",command=lambda:self.launch(False,push=True)).grid(
+                row=page.grid_size()[1],column=0,sticky="w")
+            self.field(page,("push","speed"),"推送速度 mm/s",options["push"]["speed"],False)
         if "safety" in options:
             if "speed_integral_limit" in options["config"]:
                 self.field(page,("config","speed_integral_limit"),"轮速误差积分上限 mm",
@@ -379,7 +384,7 @@ class Workbench:
                 page = self.page(name+("左" if side=="left" else "右")+"电机")
                 for key,value in motor.items(): self.field(page,("teams",i,side,key),key,value)
 
-    def collect(self):
+    def collect(self, push=False):
         o = copy.deepcopy(self.base)
         for path,base,var,src in self.fields:
             try:
@@ -398,6 +403,8 @@ class Workbench:
                 dest = dest[k] if isinstance(dest,list) else dest.setdefault(k,{})
             dest[path[-1]] = value
             if src: o.setdefault("sources",{})[".".join(map(str,path))] = src.get()
+        if push:
+            configure_push_test(o,0,o["run"]["seed"])
         validate_profile(o)
         return o
 
@@ -426,11 +433,12 @@ class Workbench:
             elif process.returncode: self.note.set(f"实验进程退出，错误码 {process.returncode}。请检查参数和控制器。")
         self.root.after(500,poll)
 
-    def launch(self,manual,motion=False,search=False):
+    def launch(self,manual,motion=False,search=False,push=False):
         try:
-            o = self.collect()
+            o = self.collect(push=True) if push else self.collect()
             if not motion: o.pop("motion_test",None)
             o.pop("search_test",None)
+            if not push: o.pop("push_test",None)
             if search:
                 if not o["teams"][0].get("camera",{}).get("enabled"):
                     raise ValueError("请先启用甲车相机")

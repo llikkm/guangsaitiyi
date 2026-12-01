@@ -122,6 +122,11 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
         gx,gy,gh = job["goal"]
         goal_heading = "任意" if gh is None else f"{gh:g}°"
         line(f"目标 ({gx:g}, {gy:g}) mm   航向 {goal_heading}   {job['reason']}",24,634)
+    elif job and job.get("action") == "piece_push":
+        line(f"推棋 {job['phase']}   #{job['selected']}   {job['elapsed']:.1f} s",left+10,525)
+        error = job["lateral"]
+        offset = "待观测" if error is None else f"{error:.0f} mm"
+        line(f"横向 {offset}   {job['failure_phase'] or ''} {job['reason']}",left+10,546)
     elif job and job.get("action") == "piece_search":
         line(f"寻棋 {job['phase']}   {job['state']}   目标 #{job['selected']}",left+10,525)
         line(job["reason"],left+10,546)
@@ -161,6 +166,19 @@ def draw_vision(screen, font, px, world, team, job):
             pg.draw.circle(screen,(255,195,77),pt,12,2)
     if job and job.get("search_goal"):
         pg.draw.circle(screen,(255,195,77),px(*job["search_goal"]),5,2)
+    if job and job.get("action")=="piece_push":
+        path=([job["route_origin"]] if job.get("route_origin") else []) + job["path"]
+        if len(path)>1: pg.draw.lines(screen,(247,182,105),False,[px(*p) for p in path],2)
+        if job["pre"]:
+            point=px(*job["pre"])
+            pg.draw.circle(screen,(247,182,105),point,8,2)
+            screen.blit(font.render("预接近",True,(251,211,153)),(point[0]+10,point[1]))
+            pg.draw.line(screen,(247,182,105),point,px(job["pre"][0]+70*math.cos(job["direction"]),
+                                                        job["pre"][1]+70*math.sin(job["direction"])),2)
+        if job["piece"] and job["direction"] is not None:
+            x,y=job["piece"]
+            h=job["direction"]
+            pg.draw.line(screen,(250,204,116),px(x,y),px(x+140*math.cos(h),y+140*math.sin(h)),3)
     screen.set_clip(old_clip)
     frame = obs.camera
     count = len(frame.pieces) if frame else 0
@@ -195,6 +213,8 @@ def watch(sim,advance,speed):
             version = "2.3.4"
         if w.sensor_config and w.sensor_config["lidar"].get("center_history"):
             version = "2.3.4a"
+        if "push" in sim.options:
+            version = "2.3.5"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
@@ -222,6 +242,8 @@ def watch(sim,advance,speed):
             buttons.append(('重新定位 [L]',pg.K_l))
         if any(w.cameras) and sim.controllers:
             buttons.append(("自主寻棋 [V]",pg.K_v))
+        if "push" in sim.options and sim.controllers:
+            buttons.append(("自主推棋 [P]",pg.K_p))
         controls = [(pg.Rect(874+i%4*105,570+i//4*23,102,21),name,key)
                     for i,(name,key) in enumerate(buttons)]
         while running:
@@ -242,9 +264,11 @@ def watch(sim,advance,speed):
                         if 0 <= x <= w.c["width"] and 0 <= y <= w.c["height"]:
                             target = (x,y)
                 if event.type == pg.KEYDOWN:
-                    if event.key == pg.K_v and sim.controllers:
+                    if sim.controllers and (event.key == pg.K_v or
+                                            event.key == pg.K_p and "push" in sim.options):
                         try:
-                            sim.start_search(team)
+                            if event.key == pg.K_p: sim.start_push(team)
+                            else: sim.start_search(team)
                             target = None
                             action_message = ""
                         except ValueError as exc:

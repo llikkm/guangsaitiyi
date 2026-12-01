@@ -22,6 +22,7 @@ DYNAMIC_REFERENCE = REFERENCE.with_name("v21.toml")
 SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
 VISION_REFERENCE = REFERENCE.with_name('v234.toml')
+PUSH_REFERENCE = REFERENCE.with_name('v235.toml')
 CENTER_REFERENCE = REFERENCE.with_name('v234a.toml')
 NAVIGATION_REFERENCE = REFERENCE.with_name("v233b.toml")
 RECOVERY_REFERENCE = REFERENCE.with_name('v233a.toml')
@@ -88,10 +89,31 @@ def settings(path=REFERENCE):
                 sources.setdefault("sensors.lidar." + key, "实测")
     if "safety" in data:
         options["safety"] = dict(data["safety"])
-    for key in ("motion", "motion_test", "navigation"):
+    for key in ("motion", "motion_test", "navigation", "push"):
         if key in data:
             options[key] = data[key]
     return options
+
+
+def configure_push_test(options, team, seed):
+    import random
+    speed = options.setdefault("push",{"speed":120.})["speed"]
+    if not isinstance(speed,(float,int)) or not math.isfinite(speed) or speed <= 0:
+        raise ValueError("推送速度须为正数")
+    scene = options["scene"]
+    if "pieces" not in scene:
+        rng = random.Random(seed)
+        c = options["config"]
+        x,y = (c[axis]/2 + rng.uniform(-c["scatter"]/2,c["scatter"]/2) for axis in ("width","height"))
+        scene["pieces"] = [[team,rng.randrange(7),x,y]]
+    if (len(scene["pieces"]) != 1 or len(scene["pieces"][0]) != 4
+            or scene["pieces"][0][0] != team):
+        raise ValueError("推棋实验需要一枚己方棋子")
+    if not options["teams"][team].get("camera",{}).get("enabled"):
+        raise ValueError("请启用推棋车辆的相机")
+    options.pop("motion_test",None)
+    options.pop("search_test",None)
+    options["push_test"] = team
 
 
 class Schedule:
@@ -413,6 +435,23 @@ class Simulation:
 
         if not replay and "search_test" in options:
             self.start_search(options["search_test"])
+
+        if not replay and "push_test" in options:
+            self.start_push(options["push_test"])
+
+    def start_push(self, team):
+        from piece_push import PiecePush
+        from vehicle import bumper_points
+        drive = self._new_motion_controller(team)
+        if not self.world.cameras[team]:
+            raise ValueError("Enable this vehicle's camera before pushing")
+        c = self.world.cars[team].c
+        speed = self.options.get("push",{}).get("speed",120.)
+        self.motions[team] = PiecePush(drive,team,c,bumper_points(c),speed,
+                                      self.world.elapsed/self.world.c["rate"])
+        self.manual.pop(team,None)
+        self.motion_owned[team] = True
+        self.motion_events.append(dict(team=team,event="piece_push",speed=speed))
 
     def start_search(self, team, target_team=None):
         from piece_search import PieceSearch
