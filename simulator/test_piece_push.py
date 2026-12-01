@@ -4,7 +4,7 @@ import math
 import unittest
 from dataclasses import replace
 
-from piece_map import CameraFrame, PieceObservation, PieceTrack
+from piece_map import CameraFrame, PieceMap, PieceObservation, PieceTrack
 from piece_push import clearance
 from sil import execute, inputs
 from sil_core import configure_push_test, PUSH_REFERENCE, Simulation, settings
@@ -19,6 +19,33 @@ def live():
 
 
 class PushTests(unittest.TestCase):
+    def test_alignment_keeps_locked_piece_when_another_enters_view(self):
+        sim=live()
+        for _ in range(50): sim.step()
+        obs=sim.world.observation(0)
+        job=sim.motions[0]
+        memory=PieceMap()
+        def sample(time, offsets):
+            pieces=tuple(PieceObservation(0,2,270,y,1,time) for y in offsets)
+            frame=CameraFrame(time,time,pieces)
+            memory.observe(frame,obs.navigation_pose,time)
+            return replace(obs,time=time,camera=frame,piece_tracks=tuple(memory.tracks.values()))
+        now=obs.time
+        first=sample(now,[0])
+        job.selected=1
+        self.assertEqual(job.observe(first).lateral_mm,0)
+        job.change("ALIGN",now)
+        job.goal=(job.point[0]+500*math.cos(obs.navigation_pose[2]),
+                  job.point[1]+500*math.sin(obs.navigation_pose[2]))
+        job.update(sample(now+.05,[85,0]),.01)
+        self.assertEqual((job.phase,job.selected,job.lateral),("PUSH",1,0))
+        self.assertIsNone(job.observe(sample(now+.1,[85])))
+        # After the blind-push window, the other visible piece cannot keep the car moving.
+        job.update(sample(now+.4,[85]),.01)
+        self.assertEqual(job.phase,"REACQUIRE")
+        job.update(sample(now+9,[85,95]),.01)
+        self.assertEqual((job.state,job.reason),("failed","locked_target_lost"))
+
     def test_ring_route_and_impossible_wall(self):
         task=live().motions[0]
         task.point=(1500,1000)

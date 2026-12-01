@@ -28,6 +28,7 @@ class PieceTrack:
     x: float
     y: float
     timestamp: float
+    observation: PieceObservation | None = None
 
 
 class PieceMap:
@@ -59,4 +60,4 @@ class PieceMap:
             if i is None:
                 i = self.next_id
                 self.next_id += 1
-            self.tracks[i] = PieceTrack(i, p.team, p.kind, tx, ty, frame.timestamp)
+            self.tracks[i] = PieceTrack(i, p.team, p.kind, tx, ty, frame.timestamp, p)

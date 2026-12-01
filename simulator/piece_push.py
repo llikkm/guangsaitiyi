@@ -38,7 +38,8 @@ class PiecePush:
         self.lost_since = self.failure_phase = self.retreat_from = None
         self.retries = self.recaptured = self.slips = self.verify_count = 0
         self.verify_stamp = None
-        self.search_again = False
+        self.selected_kind = None
+        self.other_tracks = set()
 
     def status(self):
         return dict(action="piece_push",state=self.state,phase=self.phase,reason=self.reason,
@@ -111,17 +112,24 @@ class PiecePush:
         tracks=[t for t in obs.piece_tracks if t.team==self.team and t.timestamp==frame.timestamp]
         t=next((t for t in tracks if t.track_id==self.selected),None)
         if t is None and self.point is not None:
-            nearby=[t for t in tracks if math.dist((t.x,t.y),self.point)<120]
+            nearby=[t for t in tracks if t.track_id not in self.other_tracks
+                    and t.kind==self.selected_kind and math.dist((t.x,t.y),self.point)<120]
             if len(nearby)==1: t=nearby[0]
         if t is None: return None
-        # Single-piece task. Ambiguous same-team image associations cannot confirm a push.
-        raw=[p for p in frame.pieces if p.team==self.team and p.confidence>=.5]
-        if len(raw)!=1: return None
+        raw=t.observation
+        if raw is None:
+            # Older adapters supply tracks without their associated camera detection.
+            matches=[p for p in frame.pieces if p.team==t.team and p.kind==t.kind]
+            if len(matches)!=1 or sum(other.kind==t.kind for other in tracks)!=1: return None
+            raw=matches[0]
+        if raw.confidence<.5 or raw.timestamp!=frame.timestamp: return None
+        self.other_tracks.update(other.track_id for other in tracks if other.track_id!=t.track_id)
+        if self.selected_kind is None: self.selected_kind=t.kind
         self.selected,self.point=t.track_id,(t.x,t.y)
         if t.timestamp!=self.last_seen:
             self.last_seen,self.seen_from=t.timestamp,obs.navigation_pose[:2]
-        self.lateral=raw[0].lateral_mm
-        return raw[0]
+        self.lateral=raw.lateral_mm
+        return raw
 
     def reacquire(self, reason, obs):
         if self.retries>=4: return self.fail(reason)
@@ -153,9 +161,6 @@ class PiecePush:
             cmd=self.search.update(obs,dt)
             if self.search.selected is not None:
                 self.selected=self.search.selected
-                if self.search_again:
-                    self.recaptured+=1
-                    self.search_again=False
                 return self.change("SELECT",obs.time)
             if self.search.state!="running": return self.fail(self.search.reason)
             return cmd
@@ -199,11 +204,7 @@ class PiecePush:
                 self.reason=""
                 return self.change("PLAN",obs.time)
             if age>8:
-                self.search=PieceSearch(self.drive,self.team,(self.width/2,self.height/2),
-                                        self.team,self.standoff,obs.time)
-                self.search_again=True
-                self.selected=self.point=self.target=None
-                return self.change("SEARCH",obs.time)
+                return self.fail("locked_target_lost")
             if not self.inside(pose[:2]): return self.fail("wall_clearance")
             bearing=math.atan2(self.point[1]-pose[1],self.point[0]-pose[0])
             offset=0 if age<3 else math.radians(35 if age<5 else -35)
