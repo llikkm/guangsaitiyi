@@ -38,6 +38,9 @@ class Camera:
         car = world.cars[index]
         origin, axis = self.mount_pose(car)
         transparent = {car.shape}
+        if world.c.get("camera_ignores_other_pieces", True):
+            for _, _, piece_body in world.pieces:
+                transparent.update(piece_body.shapes)
         if world.c.get("camera_ignores_push_plates", True):
             for vehicle in world.cars:
                 transparent.update(vehicle.rails)

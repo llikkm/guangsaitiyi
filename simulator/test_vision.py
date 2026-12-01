@@ -32,10 +32,14 @@ class VisionTests(unittest.TestCase):
 
     def test_occlusion_disk_vehicle_push_plate(self):
         for pieces, other, expected in [
-            ([[0,1,850,500],[0,2,1150,500]],(2500,1500,0),[1]),
+            ([[0,1,850,500],[0,2,1150,500]],(2500,1500,0),[1,2]),
             ([[0,2,1150,500]],(840,500,0),[])]:
             w = Simulation(scenario(pieces,other=other)).world
-            self.assertEqual([p.kind for p in w.cameras[0].pending[0].pieces],expected)
+            self.assertEqual(sorted(p.kind for p in w.cameras[0].pending[0].pieces),expected)
+        # Earlier recordings used the front disc as an opaque obstacle.
+        aligned = scenario([[0,1,850,500],[0,2,1150,500]])
+        old = Simulation(aligned,replay=True).world.cameras[0].pending[0]
+        self.assertEqual([p.kind for p in old.pieces],[1])
         o = scenario([[0,2,1150,500]])
         o["teams"][0]["vehicle"] = {"bumper":"u","bumper_depth":25}
         w = Simulation(o).world
@@ -49,6 +53,30 @@ class VisionTests(unittest.TestCase):
         o["teams"][1]["vehicle"] = {"bumper":"u","bumper_depth":60}
         w = Simulation(o).world
         self.assertEqual([p.kind for p in w.cameras[0].pending[0].pieces],[2])
+
+    def test_locked_piece_stays_visible_behind_another_piece(self):
+        for team in (0,1):
+            sim = Simulation(scenario([[0,2,1150,500],[team,2,850,950]]))
+            world = sim.world
+            sim.start_push(0)
+            job = sim.motions[0]
+            memory = PieceMap()
+            obs = world.observation(0)
+            def sample(now):
+                frame = world.cameras[0].capture(world,0,now)
+                memory.observe(frame,(500,500,0),now)
+                return replace(obs,time=now,camera=frame,piece_tracks=tuple(memory.tracks.values()))
+            first = sample(0)
+            self.assertEqual(len(first.piece_tracks),1)
+            job.selected = first.piece_tracks[0].track_id
+            self.assertEqual(job.observe(first).forward_mm,650)
+            front = world.pieces[1][2]
+            front.position = (850,500)
+            world.space.reindex_shapes_for_body(front)
+            aligned = sample(.05)
+            self.assertEqual(len(aligned.camera.pieces),2)
+            self.assertEqual(job.observe(aligned).forward_mm,650)
+            self.assertEqual(job.selected,first.piece_tracks[0].track_id)
 
     def test_loss_and_wrong_kind(self):
         for opts in [dict(miss_probability=1),dict(wrong_kind_probability=1)]:

@@ -389,8 +389,10 @@ class Simulation:
             # Old recordings included low push plates in the camera ray test.
             if replay:
                 self.options["config"].setdefault("camera_ignores_push_plates", False)
+                self.options["config"].setdefault("camera_ignores_other_pieces", False)
             else:
                 self.options["config"]["camera_ignores_push_plates"] = True
+                self.options["config"]["camera_ignores_other_pieces"] = True
         if not replay and options.get("sensors", {}).get("lidar", {}).get("recovery"):
             self.options["sensors"]["lidar"].setdefault("bridge_center", True)
             if "navigation" in options:
