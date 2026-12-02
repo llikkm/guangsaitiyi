@@ -23,6 +23,7 @@ SENSOR_REFERENCE = REFERENCE.with_name("v22.toml")
 CONTROL_REFERENCE = REFERENCE.with_name("v231.toml")
 VISION_REFERENCE = REFERENCE.with_name('v234.toml')
 PUSH_REFERENCE = REFERENCE.with_name('v235.toml')
+CONTINUOUS_REFERENCE = REFERENCE.with_name('v236.toml')
 CENTER_REFERENCE = REFERENCE.with_name('v234a.toml')
 NAVIGATION_REFERENCE = REFERENCE.with_name("v233b.toml")
 RECOVERY_REFERENCE = REFERENCE.with_name('v233a.toml')
@@ -89,7 +90,7 @@ def settings(path=REFERENCE):
                 sources.setdefault("sensors.lidar." + key, "实测")
     if "safety" in data:
         options["safety"] = dict(data["safety"])
-    for key in ("motion", "motion_test", "navigation", "push"):
+    for key in ("motion", "motion_test", "navigation", "push", "push_experiment"):
         if key in data:
             options[key] = data[key]
     return options
@@ -449,8 +450,14 @@ class Simulation:
             raise ValueError("Enable this vehicle's camera before pushing")
         c = self.world.cars[team].c
         speed = self.options.get("push",{}).get("speed",120.)
-        self.motions[team] = PiecePush(drive,team,c,bumper_points(c),speed,
-                                      self.world.elapsed/self.world.c["rate"])
+        now = self.world.elapsed/self.world.c["rate"]
+        experiment = self.options.get("continuous_push")
+        if experiment and experiment["variant"] not in ("A", "B"):
+            from continuous_push import ContinuousPush
+            self.motions[team] = ContinuousPush(drive,team,c,bumper_points(c),
+                                                speed,now,experiment)
+        else:
+            self.motions[team] = PiecePush(drive,team,c,bumper_points(c),speed,now)
         self.manual.pop(team,None)
         self.motion_owned[team] = True
         self.motion_events.append(dict(team=team,event="piece_push",speed=speed))

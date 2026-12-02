@@ -1,6 +1,8 @@
 # 光电象棋二维仿真
 
-默认方案 V2.3.5。工作台 F12 运行单棋子自主推送，F9 回放。命令行可运行 `py -3.12 simulator/sil.py --push --seed 42`。[推棋手册](V2.3.5手册.md) · [轨迹与实验统计](experiments/v235_results/report.md)
+默认方案为 V2.3.6。工作台「实验与场地」按 Shift+F12 启动连续推棋，或运行 `python simulator/sil.py --continuous-push --gui`。[操作与参数](V2.3.6手册.md) · [比赛实验](experiments/v236_results/report.md)
+
+V2.3.5 单棋对照。工作台 F12 运行单棋子自主推送，F9 回放。命令行可运行 `py -3.12 simulator/sil.py --push --seed 42`。[推棋手册](V2.3.5手册.md) · [轨迹与实验统计](experiments/v235_results/report.md)
 
 V2.3.4a 支持中心停车和再次出发。[中心定位验证](V2.3.4a手册.md)
 

@@ -9,7 +9,8 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from sil_core import PUSH_REFERENCE, configure_push_test, Plant, settings
+from sil_core import CONTINUOUS_REFERENCE, configure_push_test, Plant, settings
+import push_setup236
 from dynamics import vehicle_config
 from imu_sensor import GYRO_SENSITIVITY
 
@@ -59,6 +60,11 @@ LABELS.update({
     "gyro_scale":"三轴陀螺比例系数", "accel_scale":"三轴加速度比例系数"})
 LABELS['recovery'] = '启用停稳重新定位'
 CHOICES = {'recovery':('true','false'),"mode":("Ideal","Nominal","Stress"),"lidar_model":("fast","dense"),"zero_mode":("brake","coast"),"bumper":("flat","u","custom"),"spec_mode":("constants","rated")}
+CHOICES.update(push_setup236.CHOICES)
+LABELS.update(variant="对照组 A～E",scenario="布棋场景",fixture="挡板结构",strategy="目标策略",
+              free_speed="空载速度 mm/s",approach_speed="绕行速度 mm/s",contact_speed="接触速度 mm/s",
+              push_speed="稳定推速 mm/s",goal_speed="门前速度 mm/s",depth_mm="参考挡板深度 mm",
+              deadband_mm="横向死区 mm",hysteresis_mm="纠偏迟滞 mm")
 CHOICES.update(gyro_range_dps=tuple(GYRO_SENSITIVITY), motion_compensation=("odometry", "off"))
 LABELS["motion_compensation"] = "密扫逐束运动补偿"
 SURFACES = (("普通",0.72,0.105,0.012),("低附着",0.08,0.05,0.008),("粗糙",0.9,0.35,0.025))
@@ -249,7 +255,7 @@ def validate_profile(o):
 class Workbench:
     def __init__(self,root):
         self.root = root
-        root.title("光电象棋 V2.3.5 · 运动控制实验台")
+        root.title("光电象棋 V2.3.6 · 运动控制实验台")
         root.geometry("940x710")
         root.minsize(800,540)
         self.note = tk.StringVar(value="修改参数后开始实验；每次运行独立保存配置和记录。")
@@ -264,9 +270,10 @@ class Workbench:
             ttk.Button(bar,text=f"{name} [{key}]",command=callback).pack(side="left",padx=3)
             root.bind(f"<{key}>",lambda e,fn=callback:fn())
         root.bind("<F12>",lambda _:self.launch(False,push=True))
+        root.bind("<Shift-F12>",lambda _:self.launch(False,continuous=True))
         root.bind("<F11>",lambda _:self.launch(False,search=True))
         root.bind("<F10>",lambda _:self.motion_editor())
-        self.populate(settings(PUSH_REFERENCE))
+        self.populate(settings(CONTINUOUS_REFERENCE))
 
     def motion_editor(self):
         if not self.base.get("safety") or not self.base.get("sensors"):
@@ -338,6 +345,14 @@ class Workbench:
             ttk.Button(page,text="甲车单棋推送 [F12]",command=lambda:self.launch(False,push=True)).grid(
                 row=page.grid_size()[1],column=0,sticky="w")
             self.field(page,("push","speed"),"推送速度 mm/s",options["push"]["speed"],False)
+        if "push_experiment" in options:
+            experiment = ttk.LabelFrame(page,text="V2.3.6 连续推棋实验",padding=6)
+            experiment.grid(row=page.grid_size()[1],column=0,columnspan=3,sticky="ew")
+            experiment.columnconfigure(1,weight=1)
+            ttk.Button(experiment,text="启动连续推棋 [Shift+F12]",
+                       command=lambda:self.launch(False,continuous=True)).grid(row=0,column=0,sticky="w")
+            for key,value in options["push_experiment"].items():
+                self.field(experiment,("push_experiment",key),key,value,False)
         if "safety" in options:
             if "speed_integral_limit" in options["config"]:
                 self.field(page,("config","speed_integral_limit"),"轮速误差积分上限 mm",
@@ -433,12 +448,16 @@ class Workbench:
             elif process.returncode: self.note.set(f"实验进程退出，错误码 {process.returncode}。请检查参数和控制器。")
         self.root.after(500,poll)
 
-    def launch(self,manual,motion=False,search=False,push=False):
+    def launch(self,manual,motion=False,search=False,push=False,continuous=False):
         try:
             o = self.collect(push=True) if push else self.collect()
             if not motion: o.pop("motion_test",None)
             o.pop("search_test",None)
             if not push: o.pop("push_test",None)
+            o.pop("continuous_push",None)
+            if continuous:
+                push_setup236.configure(o,o.get("push_experiment",{}),0,o["run"]["seed"])
+                validate_profile(o)
             if search:
                 if not o["teams"][0].get("camera",{}).get("enabled"):
                     raise ValueError("请先启用甲车相机")

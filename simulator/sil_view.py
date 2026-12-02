@@ -122,7 +122,7 @@ def draw_sidebar(screen, font, sim, team, version, mode, speed, fps, paused, act
         gx,gy,gh = job["goal"]
         goal_heading = "任意" if gh is None else f"{gh:g}°"
         line(f"目标 ({gx:g}, {gy:g}) mm   航向 {goal_heading}   {job['reason']}",24,634)
-    elif job and job.get("action") == "piece_push":
+    elif job and job.get("action") in ("piece_push","continuous_push"):
         line(f"推棋 {job['phase']}   #{job['selected']}   {job['elapsed']:.1f} s",left+10,525)
         error = job["lateral"]
         offset = "待观测" if error is None else f"{error:.0f} mm"
@@ -166,7 +166,12 @@ def draw_vision(screen, font, px, world, team, job):
             pg.draw.circle(screen,(255,195,77),pt,12,2)
     if job and job.get("search_goal"):
         pg.draw.circle(screen,(255,195,77),px(*job["search_goal"]),5,2)
-    if job and job.get("action")=="piece_push":
+    if job:
+        colors = {"own":(119,244,153),"opponent":(242,130,192),"target":(255,195,77),"outside":(153,162,166)}
+        for _,x,y,stamp,role in job.get("observed_map",()):
+            if obs.time-stamp<=30:
+                pg.draw.circle(screen,colors[role],px(x,y),11,1)
+    if job and job.get("action") in ("piece_push","continuous_push"):
         path=([job["route_origin"]] if job.get("route_origin") else []) + job["path"]
         if len(path)>1: pg.draw.lines(screen,(247,182,105),False,[px(*p) for p in path],2)
         if job["pre"]:
@@ -179,6 +184,15 @@ def draw_vision(screen, font, px, world, team, job):
             x,y=job["piece"]
             h=job["direction"]
             pg.draw.line(screen,(250,204,116),px(x,y),px(x+140*math.cos(h),y+140*math.sin(h)),3)
+        if job.get("channel_start") and job.get("channel_end"):
+            a,b = job["channel_start"],job["channel_end"]
+            dx,dy = b[0]-a[0],b[1]-a[1]
+            length = max(1.,math.hypot(dx,dy))
+            half = job["channel_half_width"]
+            for sign in (-1,1):
+                ox,oy = -dy/length*half*sign,dx/length*half*sign
+                pg.draw.line(screen,(221,150,90),px(a[0]+ox,a[1]+oy),
+                             px(b[0]+ox,b[1]+oy),1)
     screen.set_clip(old_clip)
     frame = obs.camera
     count = len(frame.pieces) if frame else 0
@@ -189,6 +203,21 @@ def draw_vision(screen, font, px, world, team, job):
         text = f"最近观测  前 {p.forward_mm:.0f} / 左 {p.lateral_mm:.0f} mm   采样 {p.timestamp:.2f} s"
         screen.blit(font.render(text,True,(146,225,245)),(330,12))
 
+def draw_mission(screen,font,job):
+    queue = job.get("queue",[])
+    candidates = "    ".join(f"#{r['track_id']}  {r['value']}分  收益 {r['gain']:.2f}"
+                             for r in queue[:5]) or "无"
+    stages = "   ".join(f"{k} {v:.1f}" for k,v in job.get("stage_seconds",{}).items() if v>=.01)
+    end = next((e["reason"] for e in reversed(job.get("events",[]))
+                if e["event"] in ("confirmed","failed","finished","switched")),job.get("reason",""))
+    rows = [f"候选目标（前五）   {candidates}     绿圈 通道己棋   粉圈 通道对方棋",
+            f"阶段累计 / s    {stages or job['phase']}",
+            f"停车 {job.get('stops',0)}    滑脱 {job.get('slips',0)}    重获成功 {job.get('recaptured',0)}"
+            f"    重规划 {job.get('replans',0)}    通道 {job.get('channel','-')}    最近结束原因 {end or '无'}"]
+    for i,row in enumerate(rows):
+        screen.blit(font.render(row,True,(223,232,235)),(24,711+27*i))
+
+
 def watch(sim,advance,speed):
     w = sim.world
     fps = sim.options["fps"]
@@ -196,7 +225,8 @@ def watch(sim,advance,speed):
         raise ValueError("display.fps must be a positive integer")
     pg.init()
     try:
-        screen = pg.display.set_mode((1300,704))
+        experiment = "continuous_push" in sim.options
+        screen = pg.display.set_mode((1300,808 if experiment else 704))
         version = "2.1" if w.vehicles else "2.0"
         if w.sensor_config is not None:
             version = "2.2 " + w.sensor_config["mode"]
@@ -215,6 +245,8 @@ def watch(sim,advance,speed):
             version = "2.3.4a"
         if "push" in sim.options:
             version = "2.3.5"
+        if experiment:
+            version = "2.3.6"
         pg.display.set_caption(f"Optical Chess | V{version} dynamics")
         pg.key.stop_text_input()
         windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyh.ttc"
@@ -373,6 +405,8 @@ def watch(sim,advance,speed):
                     pg.draw.line(screen,(255,214,104),marker,px(gx+85*math.cos(a),gy+85*math.sin(a)),3)
             mode = "手动" if team in sim.manual else ("算法" if sim.controllers else "回放")
             draw_sidebar(screen,font,sim,team,version,mode,speed,fps,paused,action_message)
+            if experiment and job:
+                draw_mission(screen,font,job)
             for rect,name,_ in controls:
                 pg.draw.rect(screen,(57,82,96),rect,border_radius=4)
                 glyph = font.render(name,True,(223,232,235))

@@ -2,7 +2,9 @@
 
 手动驾驶时，地图点击目标要求定位有效。单个摄像头的实际视场随车身转动。短时超量程后，定位模块可用连续围挡扫描重新确认车身位姿。[录像误差图](simulator/experiments/manual_recovery.png)
 
-当前版本 **V2.3.5**。运行工作台按 F12 可验证从寻棋、绕到棋后到推送入区的完整过程。[推棋手册](simulator/V2.3.5手册.md) · [实验报告](simulator/experiments/v235_results/report.md)
+当前版本 **V2.3.6**。工作台按 **Shift+F12** 启动 120 秒连续推棋，查看多棋选择、车体轨迹及终场得分。[使用手册](simulator/V2.3.6手册.md) · [配对实验](simulator/experiments/v236_results/report.md)
+
+**V2.3.5 单棋对照**。运行工作台按 F12 可验证从寻棋、绕到棋后到推送入区的完整过程。[推棋手册](simulator/V2.3.5手册.md) · [实验报告](simulator/experiments/v235_results/report.md)
 
 **V2.3.4a**。在中央布棋区停车时，已有可靠航向的小车可继续用雷达确认定位。[中心定位手册](simulator/V2.3.4a手册.md) · [三种模式实验](simulator/experiments/v234a_results.md)
 

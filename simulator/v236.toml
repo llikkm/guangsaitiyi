@@ -1,0 +1,48 @@
+[assumed]
+reviewed_dynamics = true
+imu_hz = 104
+speed_integral_limit = 500.0
+
+[dynamics]
+version = "2.1"
+
+[sensors]
+mode = "Ideal"
+
+# All model defaults are expanded into saved profiles and replay headers.
+[sensors.lidar]
+lidar_model = "fast"
+recovery = true
+center_history = true
+scan_continuity = true
+
+[safety]
+command_timeout_s = 0.15
+
+[motion]
+# Optional left_limit and right_limit in mm/s, capped by vehicle and motor limits.
+
+[navigation]
+
+[team_a.camera]
+enabled = true
+
+[team_b.camera]
+enabled = true
+
+[push]
+speed = 120.0
+
+[push_experiment]
+variant = "E"
+scenario = "full"
+fixture = "auto"
+strategy = "gain"
+free_speed = 350.0
+approach_speed = 320.0
+contact_speed = 100.0
+push_speed = 300.0
+goal_speed = 100.0
+deadband_mm = 6.0
+hysteresis_mm = 4.0
+depth_mm = 60.0

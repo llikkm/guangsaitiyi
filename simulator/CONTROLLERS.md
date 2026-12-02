@@ -1,5 +1,9 @@
 # V2 控制器接口
 
+## V2.3.6 连续任务
+
+实验端调用 `push_setup236.configure(options, settings, team=0, seed=42)` 再创建 Simulation。team 为 0 或 1。控制器只接收静态赛场/车辆参数和 Observation；观测地图最多保留 30 s。status 的 queue 按策略排序，gain 单位为预计分/秒，observed_map 给出轨迹号、地图坐标、采样时刻和通道角色。stage_seconds 按仿真秒计时。events 含选择、切换、失败、确认及跳过原因。stops 统计指令由运动转为零的次数，实验 CSV 另按物理速度判定停车。原 V2.3.5 入口保持可用。[参数与分组](V2.3.6手册.md)
+
 ## V2.3.4 棋子观测
 
 `obs.camera` 是最近交付的只读 CameraFrame；相机关闭或首帧仍在处理中时为 None。空帧的 pieces 为空元组。timestamp 和 available_time 使用仿真秒，分别为采样时刻及处理延迟结束时刻，交付在首个满足条件的物理步。每个 PieceObservation 的 team 为 0 或 1，kind 为现有 0 至 6 棋种编号。forward_mm 向前为正，lateral_mm 向左为正，原点为车心。confidence 为模型设定的棋种正确概率，timestamp 为图像采样时间。

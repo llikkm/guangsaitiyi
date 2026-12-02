@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pymunk
 from experiment import sample
-from sil_core import configure_push_test, PUSH_REFERENCE, Simulation, settings
+from sil_core import configure_push_test, CONTINUOUS_REFERENCE, Simulation, settings
+import push_setup236
 
 
 def write_line(stream, value):
@@ -34,6 +35,8 @@ def header(sim):
         version = "2.3.4a"
     if "push" in sim.options or "push_test" in sim.options:
         version = "2.3.5"
+    if "continuous_push" in sim.options:
+        version = "2.3.6"
     return dict(format=3,software=version,pymunk=pymunk.version,seed=sim.world.seed,
                 options=sim.options,controller_sha256=sim.hashes)
 
@@ -69,6 +72,12 @@ def execute(sim, count, stream=None, recorded=None, gui=False, speed=1, on_step=
                 return False
         applied = sim.step(row)
         if stream:
+            # Wheel inputs remain per tick. Persist the larger observed map at
+            # 10 Hz, on operator events, and on the last step for replay.
+            if ("continuous_push" in sim.options and w.elapsed < count and not w.match.result
+                    and w.elapsed % max(1,round(w.c["rate"]/10)) and not applied.get("motion_events")):
+                applied.pop("motion_status",None)
+                applied.pop("motion_events",None)
             write_line(stream,dict(action="drive",input=applied))
             if w.scan_tick == w.elapsed or w.match.result or w.elapsed == count:
                 write_line(stream,sample(w,applied["commands"]))
@@ -90,9 +99,15 @@ def execute(sim, count, stream=None, recorded=None, gui=False, speed=1, on_step=
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config",type=Path,default=PUSH_REFERENCE)
+    parser.add_argument("--config",type=Path,default=CONTINUOUS_REFERENCE)
     parser.add_argument("--profile",type=Path,help="JSON profile exported by the dynamics workbench")
     parser.add_argument("--push",action="store_true",help="Run single-piece transport")
+    parser.add_argument("--continuous-push",action="store_true",help="Run V2.3.6 regulation experiment")
+    for key, choices in push_setup236.CHOICES.items():
+        parser.add_argument("--"+key,choices=choices)
+    for key, default in push_setup236.DEFAULTS.items():
+        if isinstance(default,float):
+            parser.add_argument("--"+key.replace("_","-"),type=float)
     parser.add_argument("--motion",type=Path,help="JSON file containing an ordered list of motion actions")
     parser.add_argument("--team",choices=("A","B"),default="A",help="Vehicle for --motion")
     parser.add_argument("--manual",action="store_true",help="Start GUI with team A in manual mode")
@@ -104,11 +119,13 @@ def main():
     parser.add_argument("--replay",type=Path)
     args = parser.parse_args()
     if args.seconds is None:
-        args.seconds = 105 if args.push else 4
+        args.seconds = 120 if args.continuous_push else 105 if args.push else 4
     if not math.isfinite(args.seconds) or args.seconds <= 0 or not math.isfinite(args.speed) or args.speed <= 0:
         parser.error("Duration and speed must be positive and finite")
     if args.push and (args.motion or args.manual or args.replay):
         parser.error("--push requires a live autonomous run")
+    if args.continuous_push and (args.push or args.motion or args.manual or args.replay):
+        parser.error("--continuous-push requires a separate autonomous run")
     if args.motion and (args.manual or args.replay):
         parser.error("--motion requires a live algorithm run")
     with ExitStack() as stack:
@@ -118,7 +135,7 @@ def main():
                 parser.error("Choose either --record or --replay")
             source = stack.enter_context(args.replay.open(encoding="utf8"))
             meta = json.loads(source.readline())
-            if meta.get("format") != 3 or meta.get("software") not in ("2.0","2.1","2.1.1","2.2","2.3.1","2.3.2","2.3.3a","2.3.3b","2.3.4","2.3.4a","2.3.5") or meta.get("pymunk") != pymunk.version:
+            if meta.get("format") != 3 or meta.get("software") not in ("2.0","2.1","2.1.1","2.2","2.3.1","2.3.2","2.3.3a","2.3.3b","2.3.4","2.3.4a","2.3.5","2.3.6") or meta.get("pymunk") != pymunk.version:
                 parser.error("Expected a compatible V2 experiment")
             sim = Simulation(meta["options"],meta["seed"],replay=True)
             recorded = inputs(source)
@@ -135,7 +152,12 @@ def main():
             if args.manual or args.motion:
                 options.pop("push_test",None)
             if args.push:
+                options.pop("continuous_push",None)
                 configure_push_test(options,("A","B").index(args.team),args.seed)
+            if args.continuous_push:
+                overrides = {k:getattr(args,k) for k in push_setup236.DEFAULTS if getattr(args,k) is not None}
+                push_setup236.configure(options,options.get("push_experiment",{}) | overrides,
+                                        ("A","B").index(args.team),args.seed)
             sim = Simulation(options,args.seed)
             if args.manual:
                 from robot_api import MotorCommand
