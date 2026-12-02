@@ -55,6 +55,9 @@ class ContinuousPush:
         self.attempt_replans = 0
         self.until = self.resume_at = now
         self.release_from = None
+        self.release_started = None
+        self.next_release_check = now
+        self.need_turn_space = False
         self.survey_goal = None
         self.survey_done = False
         self.scatter = c["scatter"]
@@ -253,6 +256,7 @@ class ContinuousPush:
                 p.state = "scored"
                 self.release_from = obs.navigation_pose[:2]
                 self.release_started = self.now
+                self.need_turn_space = False
         else:
             if p:
                 self.counts["failed_tasks"] += 1
@@ -268,6 +272,7 @@ class ContinuousPush:
                 if job.failure_phase in ("PUSH","VERIFY","REACQUIRE"):
                     self.release_from = obs.navigation_pose[:2]
                     self.release_started = self.now
+                    self.need_turn_space = False
         for name in ("slips","retries","recaptured"):
             self.counts[name] += getattr(job,name)
         self.active = None
@@ -302,19 +307,35 @@ class ContinuousPush:
                 self._rank(obs.navigation_pose)
             if self.release_from is not None:
                 pose = obs.navigation_pose
-                back = (pose[0]-45*math.cos(pose[2]),pose[1]-45*math.sin(pose[2]))
-                behind = [(p.x,p.y) for p in self.memory.values() if self.now-p.stamp<=30 and
-                          (p.x-pose[0])*math.cos(pose[2])+(p.y-pose[1])*math.sin(pose[2])<0]
-                if (self._healthy(obs) and self.now-self.release_started<3.5
-                        and math.dist(pose[:2],self.release_from)<210 and self.job.inside(back)
-                        and all(math.dist(back,p)>self.job.body_radius+self.job.radius for p in behind)):
-                    return self._command(self.job.velocity(-75,0,dt))
+                discs = self._other_positions()
+                travel = math.dist(pose[:2],self.release_from)
+                can_turn = self.job.inside(pose[:2]) and all(
+                    math.dist(pose[:2],p)>=self.job.exclusion for p in discs)
+                minimum = 0 if self.need_turn_space else 210
+                if travel<360 and (travel<minimum or not can_turn) and self.now-self.release_started<7:
+                    if self._healthy(obs) and self.job.reverse_clear(pose,45,discs):
+                        return self._command(self.job.velocity(-75,0,dt))
+                    self.drive.v = self.drive.w = 0.
+                    return self._command(STOP)
                 self.release_from = None
+                self.need_turn_space = not can_turn
+                self.next_release_check = self.now+2
                 self.drive.cancel()
                 return self._command(STOP)
             if self.now < self.resume_at:
                 return self._command(STOP)
             if self.active is None and self._healthy(obs):
+                pose = obs.navigation_pose
+                discs = self._other_positions()
+                turn_clear = self.job.segment_clear(pose[:2],pose[:2],discs,tracking=True)
+                if turn_clear:
+                    self.need_turn_space = False
+                if (self.now>=self.next_release_check and not turn_clear
+                        and self.release_started is not None
+                        and self.job.reverse_clear(pose,45,discs)):
+                    self.release_from,self.release_started = pose[:2],self.now
+                    self.drive.cancel()
+                    return self._command(STOP)
                 candidate = next((row for row in self.queue if row["approach_available"]),None)
                 if candidate is None and self.queue and not self.job.inside(obs.navigation_pose[:2]):
                     candidate = self.queue[0]

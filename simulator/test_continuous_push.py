@@ -26,6 +26,39 @@ def frame(obs, stamp, pieces):
 
 
 class MissionTests(unittest.TestCase):
+    def test_reverse_sweep_releases_front_contact_and_passes_side_piece(self):
+        job = simulation().motions[0].job
+        pose = (185.,1000.,math.pi)
+        # A disc beside the chassis lies inside its turn envelope, outside the reverse sweep.
+        side = (235.,1150.)
+        self.assertFalse(job.segment_clear(pose[:2],pose[:2],[side]))
+        self.assertTrue(job.reverse_clear(pose,45,[side,(185-job.front-job.radius,1000.)]))
+        self.assertFalse(job.reverse_clear(pose,45,[(185+job.front+job.radius+20,1000.)]))
+        self.assertFalse(job.reverse_clear((2800,1000,math.pi),100,[]))
+
+    def test_f7_drives_b_and_pushes_piece_while_a_keeps_its_job(self):
+        import pygame as pg
+        from collections import defaultdict
+        from unittest.mock import patch
+        from sil import execute
+        options = simulation().options
+        options["scene"]["pieces"].append([1,6,2320,1600])
+        sim = Simulation(options,4)
+        job = sim.motions[0]
+        disc = sim.world.pieces[-1][2]
+        initial = disc.position
+        def take_over():
+            if 1 not in sim.manual:
+                pg.event.post(pg.event.Event(pg.KEYDOWN,key=pg.K_F7))
+        with patch.object(pg.display,"flip",side_effect=take_over), patch.object(
+                pg.key,"get_pressed",return_value=defaultdict(int,{pg.K_UP:1})):
+            execute(sim,300,gui=True,speed=4)
+        self.assertGreater(initial.get_distance(disc.position),20)
+        self.assertTrue(sim.motion_owned[0])
+        self.assertNotIn(0,sim.manual)
+        self.assertIs(sim.motions[0],job)
+        self.assertEqual(job.state,"running")
+
     def test_two_goals_without_restarting(self):
         sim = simulation()
         job = sim.motions[0]

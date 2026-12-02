@@ -276,6 +276,9 @@ def watch(sim,advance,speed):
             buttons.append(("自主寻棋 [V]",pg.K_v))
         if "push" in sim.options and sim.controllers:
             buttons.append(("自主推棋 [P]",pg.K_p))
+        manual_opponent = bool(sim.controllers and sim.options.get("push_test")==0)
+        if manual_opponent:
+            buttons.append(("手控乙车 [F7]",pg.K_F7))
         controls = [(pg.Rect(874+i%4*105,570+i//4*23,102,21),name,key)
                     for i,(name,key) in enumerate(buttons)]
         while running:
@@ -296,6 +299,13 @@ def watch(sim,advance,speed):
                         if 0 <= x <= w.c["width"] and 0 <= y <= w.c["height"]:
                             target = (x,y)
                 if event.type == pg.KEYDOWN:
+                    if event.key == pg.K_F7 and manual_opponent:
+                        team = 1
+                        sim.release_motion(team)
+                        sim.manual[team] = MotorCommand(0,0)
+                        target = None
+                        brake_latched = False
+                        action_message = "方向键驾驶乙车，甲车继续自主推棋"
                     if sim.controllers and (event.key == pg.K_v or
                                             event.key == pg.K_p and "push" in sim.options):
                         try:
@@ -405,8 +415,10 @@ def watch(sim,advance,speed):
                     pg.draw.line(screen,(255,214,104),marker,px(gx+85*math.cos(a),gy+85*math.sin(a)),3)
             mode = "手动" if team in sim.manual else ("算法" if sim.controllers else "回放")
             draw_sidebar(screen,font,sim,team,version,mode,speed,fps,paused,action_message)
-            if experiment and job:
-                draw_mission(screen,font,job)
+            if experiment:
+                mission = sim.motion_status(sim.options.get("push_test",team))
+                if mission:
+                    draw_mission(screen,font,mission)
             for rect,name,_ in controls:
                 pg.draw.rect(screen,(57,82,96),rect,border_radius=4)
                 glyph = font.render(name,True,(223,232,235))

@@ -52,6 +52,35 @@ class PushMotion236(PiecePush):
                 return False
         return True
 
+    def reverse_clear(self, pose, distance, discs):
+        """Check the straight swept chassis box and each open bumper capsule."""
+        x,y,h = pose
+        cs,sn = math.cos(h),math.sin(h)
+        end = x-distance*cs,y-distance*sn
+        if not self.oriented_inside((x,y),h) or not self.oriented_inside(end,h):
+            return False
+        for px,py in discs:
+            dx,dy = px-x,py-y
+            u,v = dx*cs+dy*sn,dy*cs-dx*sn
+            # In vehicle coordinates a stationary disc travels forward.
+            a,b = (u,v),(u+distance,v)
+            side_gap = max(0.,abs(v)-self.half_width)
+            first = math.hypot(max(0.,abs(u)-self.front),side_gap)
+            swept = math.hypot(max(0.,-self.front-b[0],u-self.front),side_gap)
+            # Allow release of an already touching disc when the gap cannot shrink.
+            if swept < min(first,self.radius+5)-1e-6:
+                return False
+            for c,d in self.rails:
+                cross = False
+                if (c[1]>v)!=(d[1]>v):
+                    ix = c[0]+(v-c[1])*(d[0]-c[0])/(d[1]-c[1])
+                    cross = u<=ix<=b[0]
+                first = clearance(c,d,a)
+                swept = 0. if cross else min(first,clearance(c,d,b),clearance(a,b,c),clearance(a,b,d))
+                if swept < min(first,self.radius+self.rail_radius+5)-1e-6:
+                    return False
+        return True
+
     def straight_exit(self, obs, dt):
         xy, h = self.pose[:2], self.pose[2]
         if self.phase == "PLAN":
